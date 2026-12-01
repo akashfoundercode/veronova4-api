@@ -37,16 +37,36 @@ function multiplierStep(multiplier) {
 }
 
 /**
- * Generates a realistic Aviator crash multiplier with an inverse/heavy-tailed
- * distribution: unpredictable per round, mostly crashing early (1.00x–2.00x),
- * with rare higher runs capped at 100x.
+ * Generates a realistic Aviator crash multiplier tuned for quick crashes:
+ * - 20% instant/near-instant crash (1.00x - 1.15x)
+ * - 50% quick crash (1.15x - 2.00x) => 70% crash <= 2.00x
+ * - 20% medium run (2.00x - 4.00x)
+ * - 8% high run (4.00x - 8.00x)
+ * - 2% rare long run (8.00x - 15.00x max cap)
  */
 function generateCrashMultiplier(randomFn = Math.random) {
   const rawU = Number(randomFn());
-  const u = Number.isFinite(rawU) ? Math.min(0.9999, Math.max(0, rawU)) : 0;
-  const houseEdge = 0.92;
-  const rawCrash = houseEdge / (1 - u);
-  return Number(Math.min(100, Math.max(1, rawCrash)).toFixed(2));
+  const u = Number.isFinite(rawU) ? Math.min(0.999999, Math.max(0, rawU)) : 0;
+
+  let value;
+  if (u < 0.2) {
+    const t = u / 0.2;
+    value = 1.0 + t * 0.15;
+  } else if (u < 0.7) {
+    const t = (u - 0.2) / 0.5;
+    value = 1.15 + t * 0.85;
+  } else if (u < 0.9) {
+    const t = (u - 0.7) / 0.2;
+    value = 2.0 + t * 2.0;
+  } else if (u < 0.98) {
+    const t = (u - 0.9) / 0.08;
+    value = 4.0 + t * 4.0;
+  } else {
+    const t = (u - 0.98) / 0.02;
+    value = 8.0 + t * 7.0;
+  }
+
+  return Number(Math.min(15, Math.max(1, value)).toFixed(2));
 }
 
 function createAviatorSocket(winplay_socket, {

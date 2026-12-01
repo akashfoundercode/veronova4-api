@@ -353,18 +353,21 @@ test("Aviator legacy PHP routes respond correctly on all path aliases", async ()
 
 test("generateCrashMultiplier produces early crashes most of the time with rare high runs", () => {
   assert.equal(generateCrashMultiplier(() => 0), 1);
-  assert.equal(generateCrashMultiplier(() => 0.05), 1);
-  assert.equal(generateCrashMultiplier(() => 0.5), 1.84);
-  assert.equal(generateCrashMultiplier(() => 0.99), 92);
-  assert.equal(generateCrashMultiplier(() => 0.9999), 100);
+  assert.equal(generateCrashMultiplier(() => 0.1), 1.07);
+  assert.equal(generateCrashMultiplier(() => 0.5), 1.66);
+  assert.equal(generateCrashMultiplier(() => 0.8), 3);
+  assert.equal(generateCrashMultiplier(() => 0.94), 6);
+  assert.equal(generateCrashMultiplier(() => 1), 15);
 
   let under2x = 0;
+  let maxSeen = 0;
   const total = 1000;
   for (let i = 0; i < total; i += 1) {
     const u = i / total;
-    if (generateCrashMultiplier(() => u) <= 2) {
-      under2x += 1;
-    }
+    const crash = generateCrashMultiplier(() => u);
+    if (crash <= 2) under2x += 1;
+    if (crash > maxSeen) maxSeen = crash;
   }
-  assert.ok(under2x >= 500, `Expected at least 50% of crashes <= 2.00x, got ${under2x}/${total}`);
+  assert.ok(under2x >= 680, `Expected ~70% of crashes <= 2.00x, got ${under2x}/${total}`);
+  assert.ok(maxSeen <= 15, `Expected crash multiplier capped at 15.00x, got ${maxSeen}`);
 });
