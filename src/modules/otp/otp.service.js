@@ -47,6 +47,8 @@ class OtpService {
     }
 
     const otpType = String(type || "verification").trim().toLowerCase();
+    const registrationTypes = new Set(["verification", "register", "registration", "signup"]);
+
     if (otpType === "login") {
       const conn = await this.getDbConnection();
       if (!conn) {
@@ -62,6 +64,21 @@ class OtpService {
         }
       } finally {
         conn.release();
+      }
+    } else if (registrationTypes.has(otpType)) {
+      const conn = await this.getDbConnection();
+      if (conn) {
+        try {
+          const [users] = await conn.execute(
+            "SELECT id FROM users WHERE mobile = ? OR mobile = ? LIMIT 1",
+            [normalizedMobile, `+91${normalizedMobile}`],
+          );
+          if (users && users.length > 0) {
+            throw new AppError(400, "ALREADY_REGISTERED", "This mobile number is already registered.");
+          }
+        } finally {
+          conn.release();
+        }
       }
     }
 

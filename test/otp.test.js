@@ -2,6 +2,7 @@ process.env.NODE_ENV = "test";
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const app = require("../src/app");
+const { OtpService } = require("../src/modules/otp/otp.service");
 
 function testRoute(method, url, headers = {}, body = null) {
   return new Promise((resolve) => {
@@ -142,5 +143,52 @@ test("OTP Service - Complete Send & Verify Cycle", async () => {
   assert.equal(verifyOtpRes.body.data.mobile, "7991877019");
 
   console.log("✅ ALL OTP SEND & VERIFY TESTS PASSED SUCCESSFULLY!");
+});
+
+test("OTP Service - Blocks OTP for already registered mobile during registration and allows new mobile", async () => {
+  const registeredMobile = "9988776655";
+  const newMobile = "9988776644";
+
+  const mockPool = () => ({
+    async getConnection() {
+      return {
+        async execute(sql, params) {
+          if (sql.includes("SELECT id FROM users")) {
+            if (params && params.includes(registeredMobile)) {
+              return [[{ id: 42 }]];
+            }
+            return [[]];
+          }
+          return [{ affectedRows: 1 }];
+        },
+        release() {},
+      };
+    },
+  });
+
+  const service = new OtpService(mockPool);
+
+  // 1. Registered mobile must be rejected with ALREADY_REGISTERED (400)
+  await assert.rejects(
+    () => service.sendOtp({ mobile: registeredMobile, type: "register" }),
+    (err) => err.statusCode === 400 && err.code === "ALREADY_REGISTERED" && /already registered/i.test(err.message),
+  );
+
+  // Also rejected on default verification type
+  await assert.rejects(
+    () => service.sendOtp({ mobile: registeredMobile }),
+    (err) => err.statusCode === 400 && err.code === "ALREADY_REGISTERED",
+  );
+
+  // 2. Unregistered mobile must succeed and receive OTP
+  const newRes = await service.sendOtp({ mobile: newMobile, type: "register" });
+  assert.equal(newRes.status, 200);
+  assert.equal(newRes.success, true);
+  assert.equal(newRes.data.mobile, newMobile);
+
+  // 3. Login OTP for registered mobile must still be allowed
+  const loginRes = await service.sendOtp({ mobile: registeredMobile, type: "login" });
+  assert.equal(loginRes.status, 200);
+  assert.equal(loginRes.success, true);
 });
 
