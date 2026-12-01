@@ -69,7 +69,7 @@ test("legacy Mine bet mode uses the ten-rupee minimum and order_id field", async
 test("Mine cashout updates the oldest active bet and credits wallet in one transaction", async () => {
   const connection = createConnection((sql) => {
     if (sql.startsWith("SELECT id FROM users")) return [{ id: 8 }];
-    if (sql.startsWith("SELECT id FROM minegame_bet")) return [{ id: 3 }];
+    if (sql.startsWith("SELECT id, amount FROM minegame_bet")) return [{ id: 3, amount: 10 }];
     return [];
   });
   const service = new MineService(() => ({ getConnection: async () => connection }));

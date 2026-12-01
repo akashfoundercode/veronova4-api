@@ -36,6 +36,19 @@ function multiplierStep(multiplier) {
   return 0.01;
 }
 
+/**
+ * Generates a realistic Aviator crash multiplier with an inverse/heavy-tailed
+ * distribution: unpredictable per round, mostly crashing early (1.00x–2.00x),
+ * with rare higher runs capped at 100x.
+ */
+function generateCrashMultiplier(randomFn = Math.random) {
+  const rawU = Number(randomFn());
+  const u = Number.isFinite(rawU) ? Math.min(0.9999, Math.max(0, rawU)) : 0;
+  const houseEdge = 0.92;
+  const rawCrash = houseEdge / (1 - u);
+  return Number(Math.min(100, Math.max(1, rawCrash)).toFixed(2));
+}
+
 function createAviatorSocket(winplay_socket, {
   fetchImpl = globalThis.fetch,
   resultApiUrl = DEFAULT_AVIATOR_API_URL,
@@ -192,7 +205,7 @@ function createAviatorSocket(winplay_socket, {
         state.status = 1;
         state.betTime = 1;
         state.multiplier = 1;
-        state.crashMultiplier = state.adminMultiplier || Math.max(1, random() * 100);
+        state.crashMultiplier = state.adminMultiplier || generateCrashMultiplier(random);
         roundResultInserted = false;
       }
 
@@ -293,3 +306,4 @@ function createAviatorSocket(winplay_socket, {
 
 module.exports = createAviatorSocket;
 module.exports.createAviatorSocket = createAviatorSocket;
+module.exports.generateCrashMultiplier = generateCrashMultiplier;

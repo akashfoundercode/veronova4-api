@@ -116,7 +116,7 @@ class MineService {
       }
 
       const [bets] = await connection.execute(
-        `SELECT id FROM minegame_bet
+        `SELECT id, amount FROM minegame_bet
          WHERE userid = ? AND status = 0
          ORDER BY id ASC LIMIT 1 FOR UPDATE`,
         [userId],

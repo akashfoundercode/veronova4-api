@@ -124,7 +124,7 @@ function createMockDb(initialWallet = 1000) {
         .map((r) => ({ ...r, username: users.get(r.user_id)?.username || "Player", userimage: null }));
       return [won, []];
     }
-    if (norm.includes("FROM mines_new_rounds WHERE user_id = ? AND status IN ('won', 'lost')")) {
+    if (norm.includes("FROM mines_new_rounds WHERE user_id = ? AND status IN")) {
       const hist = rounds
         .filter((r) => r.user_id === Number(params[0]) && (r.status === "won" || r.status === "lost"))
         .reverse();
@@ -166,6 +166,22 @@ test("MinesNew helpers generate valid unique mines in 0..24 and compute increasi
   assert.ok(m1 > 1);
   assert.ok(m2 > m1);
   assert.ok(m3 > m2);
+  assert.equal(m1, 1.08);
+  assert.equal(m2, 1.23);
+  assert.equal(m3, 1.42);
+});
+
+test("MinesNew multiplier increases when the mine count increases", () => {
+  for (let revealedCount = 1; revealedCount <= 5; revealedCount += 1) {
+    const with3Mines = calculateMinesMultiplier(3, revealedCount);
+    const with4Mines = calculateMinesMultiplier(4, revealedCount);
+    const with5Mines = calculateMinesMultiplier(5, revealedCount);
+    const with10Mines = calculateMinesMultiplier(10, revealedCount);
+
+    assert.ok(with4Mines > with3Mines);
+    assert.ok(with5Mines > with4Mines);
+    assert.ok(with10Mines > with5Mines);
+  }
 });
 
 test("MinesNewService start -> active -> reveal gem -> cashout -> leaderboard -> history -> addFunds", async () => {
@@ -221,6 +237,11 @@ test("MinesNewService start -> active -> reveal gem -> cashout -> leaderboard ->
   const hist = await service.getHistory({ userId: 10, limit: 10 });
   assert.equal(hist.status, 200);
   assert.equal(hist.data.length, 2);
+  assert.equal(hist.summary.totalBets, 2);
+  assert.equal(hist.summary.totalWins, 1);
+  assert.equal(hist.summary.totalLosses, 1);
+  assert.ok(Array.isArray(hist.data[0].mines));
+  assert.ok(Array.isArray(hist.data[0].revealedTiles));
 
   // 7. Wallet balance & addFunds
   const balBefore = await service.getWalletBalance(10);
@@ -229,6 +250,28 @@ test("MinesNewService start -> active -> reveal gem -> cashout -> leaderboard ->
   const topped = await service.addFunds({ userId: 10, amount: 500 });
   assert.equal(topped.status, 200);
   assert.equal(topped.balance, balBefore.balance + 500);
+});
+
+test("MinesNew 3-mine multiplier table includes bet payout and profit", async () => {
+  const db = createMockDb(1000);
+  const service = new MinesNewService(() => db.pool);
+  const table = await service.getMultipliers({ minesCount: 3, betAmount: 100 });
+
+  assert.equal(table.status, 200);
+  assert.equal(table.minesCount, 3);
+  assert.deepEqual(
+    table.data.slice(0, 7).map(({ gemsRevealed, multiplier, payout, profit }) =>
+      ({ gemsRevealed, multiplier, payout, profit })),
+    [
+      { gemsRevealed: 1, multiplier: 1.08, payout: 108, profit: 8 },
+      { gemsRevealed: 2, multiplier: 1.23, payout: 123, profit: 23 },
+      { gemsRevealed: 3, multiplier: 1.42, payout: 142, profit: 42 },
+      { gemsRevealed: 4, multiplier: 1.64, payout: 164, profit: 64 },
+      { gemsRevealed: 5, multiplier: 1.92, payout: 192, profit: 92 },
+      { gemsRevealed: 6, multiplier: 2.25, payout: 225, profit: 125 },
+      { gemsRevealed: 7, multiplier: 2.68, payout: 268, profit: 168 },
+    ],
+  );
 });
 
 test("MinesNewController exposes all gameplay, wallet, and leaderboard handlers", async () => {

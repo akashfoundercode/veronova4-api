@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { API_ROUTES } = require("../src/config/apiRoutes");
-const { createAviatorSocket } = require("../src/modules/aviator/aviator.socket");
+const { createAviatorSocket, generateCrashMultiplier } = require("../src/modules/aviator/aviator.socket");
 
 function createSocketHarness() {
   const handlers = new Map();
@@ -349,4 +349,22 @@ test("Aviator legacy PHP routes respond correctly on all path aliases", async ()
   // 6. POST /aviator/result_insert_new.php
   const res6 = await mockRequest(app, { method: "POST", url: "/aviator/result_insert_new.php", body: {} });
   assert.equal(res6.statusCode, 400, "Must hit insertResult controller and validate game_sr");
+});
+
+test("generateCrashMultiplier produces early crashes most of the time with rare high runs", () => {
+  assert.equal(generateCrashMultiplier(() => 0), 1);
+  assert.equal(generateCrashMultiplier(() => 0.05), 1);
+  assert.equal(generateCrashMultiplier(() => 0.5), 1.84);
+  assert.equal(generateCrashMultiplier(() => 0.99), 92);
+  assert.equal(generateCrashMultiplier(() => 0.9999), 100);
+
+  let under2x = 0;
+  const total = 1000;
+  for (let i = 0; i < total; i += 1) {
+    const u = i / total;
+    if (generateCrashMultiplier(() => u) <= 2) {
+      under2x += 1;
+    }
+  }
+  assert.ok(under2x >= 500, `Expected at least 50% of crashes <= 2.00x, got ${under2x}/${total}`);
 });

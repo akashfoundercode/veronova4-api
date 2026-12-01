@@ -6,6 +6,15 @@ const AppError = require("../../shared/errors/AppError");
 
 const TOTAL_TILES = 25;
 const HOUSE_EDGE_RTP = 0.99;
+const THREE_MINE_MULTIPLIERS = Object.freeze({
+  1: 1.08,
+  2: 1.23,
+  3: 1.42,
+  4: 1.64,
+  5: 1.92,
+  6: 2.25,
+  7: 2.68,
+});
 
 /**
  * Calculates the Mines payout multiplier for a 5x5 (25-tile) board.
@@ -21,6 +30,9 @@ function calculateMinesMultiplier(minesCount, revealedCount) {
   }
   if (revealed > TOTAL_TILES - mines) {
     throw new AppError(400, "VALIDATION_ERROR", "revealedCount exceeds safe tiles.");
+  }
+  if (mines === 3 && THREE_MINE_MULTIPLIERS[revealed]) {
+    return THREE_MINE_MULTIPLIERS[revealed];
   }
 
   let probability = 1;
@@ -522,6 +534,34 @@ class MinesNewService {
     }
   }
 
+  async getMultipliers({ minesCount = 3, betAmount = 0 } = {}) {
+    const mines = Number(minesCount);
+    const bet = Number(betAmount);
+    if (!Number.isInteger(mines) || mines < 1 || mines >= TOTAL_TILES) {
+      throw new AppError(400, "VALIDATION_ERROR", "minesCount must be an integer between 1 and 24.");
+    }
+    if (!Number.isFinite(bet) || bet < 0) {
+      throw new AppError(400, "VALIDATION_ERROR", "betAmount must be zero or a positive number.");
+    }
+
+    const data = [];
+    for (let revealedCount = 1; revealedCount <= TOTAL_TILES - mines; revealedCount += 1) {
+      const multiplier = calculateMinesMultiplier(mines, revealedCount);
+      data.push({
+        gemsRevealed: revealedCount,
+        multiplier,
+        payout: bet > 0 ? Number((bet * multiplier).toFixed(4)) : 0,
+        profit: bet > 0 ? Number((bet * multiplier - bet).toFixed(4)) : 0,
+      });
+    }
+    return {
+      status: 200,
+      minesCount: mines,
+      betAmount: bet,
+      data,
+    };
+  }
+
   async getLeaderboard(limit = 20) {
     const safeLimit = Math.min(50, Math.max(1, Number(limit) || 20));
     const pool = this.poolProvider();
@@ -555,37 +595,67 @@ class MinesNewService {
     };
   }
 
-  async getHistory({ userId, limit = 50 }) {
+  async getHistory({ userId, limit = 50, page = 1, offset = null, status = "all" }) {
     const uid = Number(userId);
     if (!Number.isInteger(uid) || uid < 1) {
       throw new AppError(401, "UNAUTHENTICATED", "Valid authenticated user is required.");
     }
     const safeLimit = Math.min(100, Math.max(1, Number(limit) || 50));
+    const safePage = Math.max(1, Number(page) || 1);
+    const safeOffset = offset !== null && offset !== undefined ? Math.max(0, Number(offset) || 0) : (safePage - 1) * safeLimit;
+    const normStatus = String(status || "all").trim().toLowerCase();
+    const statusFilter = normStatus === "won" || normStatus === "lost" ? [normStatus] : ["won", "lost"];
+
     const pool = this.poolProvider();
     await this.ensureTable(pool);
 
+    const placeholders = statusFilter.map(() => "?").join(", ");
     const [rows] = await pool.execute(
-      `SELECT round_id, bet_amount, mines_count, revealed_json, multiplier, payout, profit, status, created_at
+      `SELECT round_id, bet_amount, mines_count, mines_json, revealed_json, multiplier, payout, profit, status, created_at
        FROM mines_new_rounds
-       WHERE user_id = ? AND status IN ('won', 'lost')
+       WHERE user_id = ? AND status IN (${placeholders})
        ORDER BY id DESC
-       LIMIT ?`,
-      [uid, safeLimit],
+       LIMIT ? OFFSET ?`,
+      [uid, ...statusFilter, safeLimit, safeOffset],
     );
 
-    return {
-      status: 200,
-      data: rows.map((row) => ({
+    const data = rows.map((row) => {
+      const revealedTiles = parseJsonArray(row.revealed_json);
+      return {
         roundId: row.round_id,
         betAmount: Number(row.bet_amount),
         minesCount: Number(row.mines_count),
-        revealedCount: parseJsonArray(row.revealed_json).length,
+        revealedCount: revealedTiles.length,
+        revealedTiles,
+        mines: parseJsonArray(row.mines_json),
         multiplier: Number(row.multiplier),
         payout: Number(row.payout),
         profit: Number(row.profit),
         status: row.status,
         createdAt: row.created_at,
-      })),
+      };
+    });
+
+    const summary = data.reduce(
+      (acc, item) => {
+        acc.totalBets += 1;
+        acc.totalBetAmount = Number((acc.totalBetAmount + item.betAmount).toFixed(4));
+        acc.totalPayout = Number((acc.totalPayout + item.payout).toFixed(4));
+        acc.netProfit = Number((acc.netProfit + item.profit).toFixed(4));
+        if (item.status === "won") acc.totalWins += 1;
+        else acc.totalLosses += 1;
+        return acc;
+      },
+      { totalBets: 0, totalWins: 0, totalLosses: 0, totalBetAmount: 0, totalPayout: 0, netProfit: 0 },
+    );
+
+    return {
+      status: 200,
+      message: "Mines bet history fetched successfully",
+      page: safePage,
+      limit: safeLimit,
+      summary,
+      data,
     };
   }
 }

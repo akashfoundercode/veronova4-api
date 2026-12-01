@@ -50,10 +50,20 @@ module.exports = {
     handle(res, () =>
       service.getHistory({
         userId: req.user?.id,
-        limit: req.query?.limit,
+        limit: req.query?.limit ?? req.body?.limit,
+        page: req.query?.page ?? req.body?.page,
+        offset: req.query?.offset ?? req.body?.offset,
+        status: req.query?.status ?? req.body?.status,
       }),
     ),
   walletBalance: (req, res) => handle(res, () => service.getWalletBalance(req.user?.id)),
+  multipliers: (req, res) =>
+    handle(res, () =>
+      service.getMultipliers({
+        minesCount: req.query?.minesCount ?? req.query?.mines_count ?? req.query?.mines,
+        betAmount: req.query?.betAmount ?? req.query?.bet_amount ?? req.query?.amount,
+      }),
+    ),
   addFunds: (req, res) =>
     handle(res, () =>
       service.addFunds({
