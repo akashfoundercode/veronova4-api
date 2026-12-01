@@ -2,6 +2,7 @@
 
 const express = require("express");
 const authenticate = require("../../middleware/authenticate");
+const requireAdmin = require("../../middleware/requireAdmin");
 const controller = require("./minesNew.controller");
 
 const router = express.Router();
@@ -20,5 +21,11 @@ router.post("/wallet/add-funds", authenticate, controller.addFunds);
 // 3. Leaderboard & Bet History APIs
 router.get("/leaderboard", controller.leaderboard);
 router.get("/game/history", authenticate, controller.history);
+
+// 4. Admin Multiplier Config & Bets APIs (per mines_count)
+router.get("/admin/mines/config", authenticate, requireAdmin, controller.adminGetConfig);
+router.post("/admin/mines/config", authenticate, requireAdmin, controller.adminSetConfig);
+router.delete("/admin/mines/config/:mines_count", authenticate, requireAdmin, controller.adminDeleteConfig);
+router.get(["/admin/mines/bets", "/admin/mines/history"], authenticate, requireAdmin, controller.adminGetBets);
 
 module.exports = router;

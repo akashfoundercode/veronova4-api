@@ -72,4 +72,33 @@ module.exports = {
       }),
     ),
   leaderboard: (req, res) => handle(res, () => service.getLeaderboard(req.query?.limit)),
+
+  // 4. Admin Multiplier Config APIs
+  adminGetConfig: (req, res) => handle(res, () => service.adminGetConfig()),
+  adminSetConfig: (req, res) =>
+    handle(res, () =>
+      service.adminSetConfig({
+        mines_count: req.body?.mines_count ?? req.body?.minesCount ?? req.body?.mines,
+        forced_multiplier: req.body?.forced_multiplier ?? req.body?.forcedMultiplier ?? req.body?.multiplier,
+        step_multipliers: req.body?.step_multipliers ?? req.body?.stepMultipliers ?? req.body?.multipliers,
+        max_payout: req.body?.max_payout ?? req.body?.maxPayout,
+        enabled: req.body?.enabled,
+        notes: req.body?.notes,
+      }),
+    ),
+  adminDeleteConfig: (req, res) =>
+    handle(res, () =>
+      service.adminDeleteConfig(req.params?.mines_count ?? req.body?.mines_count ?? req.body?.minesCount),
+    ),
+  adminGetBets: (req, res) =>
+    handle(res, () =>
+      service.adminGetBets({
+        status: req.query?.status,
+        minesCount: req.query?.minesCount ?? req.query?.mines_count,
+        userId: req.query?.userId ?? req.query?.user_id,
+        search: req.query?.search,
+        limit: req.query?.limit,
+        page: req.query?.page,
+      }),
+    ),
 };

@@ -72,6 +72,315 @@ class MinesNewService {
   constructor(poolProvider = getPool) {
     this.poolProvider = poolProvider;
     this.tableInitialized = false;
+    this.adminTableInitialized = false;
+  }
+
+  async ensureAdminConfigTable(pool = this.poolProvider()) {
+    if (this.adminTableInitialized) return;
+    await pool.execute(`
+      CREATE TABLE IF NOT EXISTS mines_admin_config (
+        id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+        mines_count INT NOT NULL,
+        forced_multiplier DECIMAL(18, 4) NULL,
+        step_multipliers_json TEXT NULL,
+        max_payout DECIMAL(18, 4) NULL,
+        enabled TINYINT(1) NOT NULL DEFAULT 1,
+        notes VARCHAR(255) NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY uk_mines_count (mines_count)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+    this.adminTableInitialized = true;
+  }
+
+  parseStepMultipliers(raw) {
+    if (!raw) return null;
+    let obj = raw;
+    if (typeof raw === "string") {
+      try {
+        obj = JSON.parse(raw);
+      } catch (_) {
+        return null;
+      }
+    }
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+    const normalized = {};
+    for (const [key, val] of Object.entries(obj)) {
+      const step = Number(key);
+      const mult = Number(val);
+      if (Number.isInteger(step) && step >= 1 && step < TOTAL_TILES && Number.isFinite(mult) && mult > 0) {
+        normalized[String(step)] = Number(mult.toFixed(4));
+      }
+    }
+    return Object.keys(normalized).length > 0 ? normalized : null;
+  }
+
+  async getAdminConfigRow(pool, minesCount) {
+    try {
+      await this.ensureAdminConfigTable(pool);
+      const [rows] = await pool.execute(
+        "SELECT forced_multiplier, step_multipliers_json, max_payout FROM mines_admin_config WHERE mines_count = ? AND enabled = 1 LIMIT 1",
+        [minesCount],
+      );
+      return rows?.[0] || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  resolveMultiplierFromConfig(configRow, minesCount, revealedCount) {
+    const formulaMultiplier = calculateMinesMultiplier(minesCount, revealedCount);
+    if (!configRow) {
+      return { multiplier: formulaMultiplier, maxPayout: null };
+    }
+    const maxPayout = configRow.max_payout !== null && configRow.max_payout !== undefined
+      ? Number(configRow.max_payout)
+      : null;
+
+    const steps = this.parseStepMultipliers(configRow.step_multipliers_json);
+    if (steps && steps[String(revealedCount)] !== undefined) {
+      return { multiplier: steps[String(revealedCount)], maxPayout };
+    }
+    if (configRow.forced_multiplier !== null && configRow.forced_multiplier !== undefined) {
+      return { multiplier: Number(configRow.forced_multiplier), maxPayout };
+    }
+    return { multiplier: formulaMultiplier, maxPayout };
+  }
+
+  async getAdminMultiplier(pool, minesCount, revealedCount) {
+    const configRow = await this.getAdminConfigRow(pool, minesCount);
+    return this.resolveMultiplierFromConfig(configRow, minesCount, revealedCount);
+  }
+
+  applyPayoutCap(rawPayout, maxPayout) {
+    const payout = Number(rawPayout.toFixed(4));
+    if (maxPayout !== null && maxPayout > 0) {
+      return Number(Math.min(payout, maxPayout).toFixed(4));
+    }
+    return payout;
+  }
+
+  async adminGetConfig() {
+    const pool = this.poolProvider();
+    await this.ensureAdminConfigTable(pool);
+    const [rows] = await pool.execute(
+      "SELECT id, mines_count, forced_multiplier, step_multipliers_json, max_payout, enabled, notes, created_at, updated_at FROM mines_admin_config ORDER BY mines_count ASC",
+    );
+    return {
+      status: 200,
+      message: "Mines admin config fetched successfully.",
+      data: rows.map((r) => ({
+        id: r.id,
+        minesCount: Number(r.mines_count),
+        forcedMultiplier: r.forced_multiplier !== null && r.forced_multiplier !== undefined ? Number(r.forced_multiplier) : null,
+        stepMultipliers: this.parseStepMultipliers(r.step_multipliers_json),
+        maxPayout: r.max_payout !== null && r.max_payout !== undefined ? Number(r.max_payout) : null,
+        enabled: Number(r.enabled) === 1,
+        notes: r.notes || null,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      })),
+    };
+  }
+
+  async adminSetConfig({ mines_count, forced_multiplier, step_multipliers, max_payout, enabled, notes }) {
+    const mc = Number(mines_count);
+    if (!Number.isInteger(mc) || mc < 1 || mc >= TOTAL_TILES) {
+      throw new AppError(400, "VALIDATION_ERROR", "mines_count must be an integer between 1 and 24.");
+    }
+    if (forced_multiplier !== undefined && forced_multiplier !== null) {
+      const fm = Number(forced_multiplier);
+      if (!Number.isFinite(fm) || fm <= 0) {
+        throw new AppError(400, "VALIDATION_ERROR", "forced_multiplier must be greater than 0.");
+      }
+    }
+    if (max_payout !== undefined && max_payout !== null) {
+      const mp = Number(max_payout);
+      if (!Number.isFinite(mp) || mp <= 0) {
+        throw new AppError(400, "VALIDATION_ERROR", "max_payout must be greater than 0.");
+      }
+    }
+
+    const parsedSteps = step_multipliers !== undefined && step_multipliers !== null
+      ? this.parseStepMultipliers(step_multipliers)
+      : null;
+    if (step_multipliers !== undefined && step_multipliers !== null && !parsedSteps) {
+      throw new AppError(400, "VALIDATION_ERROR", "step_multipliers must map gem counts (1..24) to positive numbers.");
+    }
+
+    const pool = this.poolProvider();
+    await this.ensureAdminConfigTable(pool);
+
+    const fm = forced_multiplier !== undefined && forced_multiplier !== null
+      ? Number(Number(forced_multiplier).toFixed(4))
+      : null;
+    const stepsJson = parsedSteps ? JSON.stringify(parsedSteps) : null;
+    const mp = max_payout !== undefined && max_payout !== null
+      ? Number(Number(max_payout).toFixed(4))
+      : null;
+    const en = enabled !== undefined ? (enabled ? 1 : 0) : 1;
+    const nt = notes !== undefined && notes !== null ? String(notes).slice(0, 255) : null;
+
+    await pool.execute(
+      `INSERT INTO mines_admin_config (mines_count, forced_multiplier, step_multipliers_json, max_payout, enabled, notes)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         forced_multiplier = VALUES(forced_multiplier),
+         step_multipliers_json = VALUES(step_multipliers_json),
+         max_payout = VALUES(max_payout),
+         enabled = VALUES(enabled),
+         notes = VALUES(notes),
+         updated_at = CURRENT_TIMESTAMP`,
+      [mc, fm, stepsJson, mp, en, nt],
+    );
+
+    return {
+      status: 200,
+      message: `Mines multiplier config for mines_count=${mc} saved successfully.`,
+      data: {
+        minesCount: mc,
+        forcedMultiplier: fm,
+        stepMultipliers: parsedSteps,
+        maxPayout: mp,
+        enabled: Boolean(en),
+        notes: nt,
+      },
+    };
+  }
+
+  async adminDeleteConfig(mines_count) {
+    const mc = Number(mines_count);
+    if (!Number.isInteger(mc) || mc < 1 || mc >= TOTAL_TILES) {
+      throw new AppError(400, "VALIDATION_ERROR", "mines_count must be an integer between 1 and 24.");
+    }
+    const pool = this.poolProvider();
+    await this.ensureAdminConfigTable(pool);
+    const [result] = await pool.execute("DELETE FROM mines_admin_config WHERE mines_count = ?", [mc]);
+    if (result.affectedRows === 0) {
+      throw new AppError(404, "NOT_FOUND", `No config found for mines_count=${mc}.`);
+    }
+    return {
+      status: 200,
+      message: `Mines multiplier config for mines_count=${mc} deleted successfully.`,
+    };
+  }
+
+  async adminGetBets({ status = "all", minesCount = null, userId = null, search = "", limit = 50, page = 1 } = {}) {
+    const safeLimit = Math.min(200, Math.max(1, Number(limit) || 50));
+    const safePage = Math.max(1, Number(page) || 1);
+    const safeOffset = (safePage - 1) * safeLimit;
+    const normStatus = String(status || "all").trim().toLowerCase();
+
+    const pool = this.poolProvider();
+    await this.ensureTable(pool);
+
+    const conditions = [];
+    const params = [];
+
+    if (normStatus === "playing" || normStatus === "won" || normStatus === "lost") {
+      conditions.push("r.status = ?");
+      params.push(normStatus);
+    }
+    if (minesCount !== null && minesCount !== undefined && minesCount !== "" && minesCount !== "all") {
+      const mc = Number(minesCount);
+      if (Number.isInteger(mc) && mc >= 1 && mc < TOTAL_TILES) {
+        conditions.push("r.mines_count = ?");
+        params.push(mc);
+      }
+    }
+    if (userId !== null && userId !== undefined && userId !== "") {
+      const uid = Number(userId);
+      if (Number.isInteger(uid) && uid > 0) {
+        conditions.push("r.user_id = ?");
+        params.push(uid);
+      }
+    }
+    const q = String(search || "").trim();
+    if (q) {
+      conditions.push("(r.round_id LIKE ? OR u.username LIKE ? OR u.mobile LIKE ? OR CAST(r.user_id AS CHAR) LIKE ?)");
+      const like = `%${q}%`;
+      params.push(like, like, like, like);
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+
+    const [[summaryRows], [countRows], [rows]] = await Promise.all([
+      pool.execute(
+        `SELECT
+           COUNT(*) AS total_bets,
+           SUM(CASE WHEN status = 'playing' THEN 1 ELSE 0 END) AS active_bets,
+           SUM(CASE WHEN status = 'won' THEN 1 ELSE 0 END) AS total_wins,
+           SUM(CASE WHEN status = 'lost' THEN 1 ELSE 0 END) AS total_losses,
+           COALESCE(SUM(bet_amount), 0) AS total_bet_amount,
+           COALESCE(SUM(payout), 0) AS total_payout
+         FROM mines_new_rounds`,
+      ),
+      pool.execute(
+        `SELECT COUNT(*) AS total
+         FROM mines_new_rounds r
+         LEFT JOIN users u ON u.id = r.user_id
+         ${whereClause}`,
+        params,
+      ),
+      pool.execute(
+        `SELECT r.id, r.round_id, r.user_id, r.bet_amount, r.mines_count, r.mines_json, r.revealed_json,
+                r.multiplier, r.payout, r.profit, r.status, r.created_at, r.updated_at,
+                COALESCE(u.username, CONCAT('Player_', r.user_id)) AS username,
+                u.u_id, u.mobile
+         FROM mines_new_rounds r
+         LEFT JOIN users u ON u.id = r.user_id
+         ${whereClause}
+         ORDER BY r.id DESC
+         LIMIT ? OFFSET ?`,
+        [...params, safeLimit, safeOffset],
+      ),
+    ]);
+
+    const s = summaryRows?.[0] || {};
+    const totalBetAmount = Number(Number(s.total_bet_amount || 0).toFixed(2));
+    const totalPayout = Number(Number(s.total_payout || 0).toFixed(2));
+    const netAdminPnl = Number((totalBetAmount - totalPayout).toFixed(2));
+
+    return {
+      status: 200,
+      message: "Mines admin bets fetched successfully.",
+      page: safePage,
+      limit: safeLimit,
+      total: Number(countRows?.[0]?.total || 0),
+      summary: {
+        totalBets: Number(s.total_bets || 0),
+        activeBets: Number(s.active_bets || 0),
+        totalWins: Number(s.total_wins || 0),
+        totalLosses: Number(s.total_losses || 0),
+        totalBetAmount,
+        totalPayout,
+        adminProfit: netAdminPnl >= 0 ? netAdminPnl : 0,
+        adminLoss: netAdminPnl < 0 ? Math.abs(netAdminPnl) : 0,
+      },
+      data: rows.map((row) => {
+        const revealedTiles = parseJsonArray(row.revealed_json);
+        return {
+          id: row.id,
+          roundId: row.round_id,
+          userId: Number(row.user_id),
+          uId: row.u_id || null,
+          username: row.username,
+          mobile: row.mobile || null,
+          betAmount: Number(row.bet_amount),
+          minesCount: Number(row.mines_count),
+          revealedCount: revealedTiles.length,
+          revealedTiles,
+          mines: parseJsonArray(row.mines_json),
+          multiplier: Number(row.multiplier),
+          payout: Number(row.payout),
+          profit: Number(row.profit),
+          status: row.status,
+          createdAt: row.created_at,
+          updatedAt: row.updated_at,
+        };
+      }),
+    };
   }
 
   async ensureTable(pool = this.poolProvider()) {
@@ -254,8 +563,8 @@ class MinesNewService {
       }
 
       // 2. Gem revealed
-      const multiplier = calculateMinesMultiplier(minesCount, nextRevealed.length);
-      const potentialWin = Number((betAmount * multiplier).toFixed(4));
+      const { multiplier, maxPayout } = await this.getAdminMultiplier(connection, minesCount, nextRevealed.length);
+      const potentialWin = this.applyPayoutCap(betAmount * multiplier, maxPayout);
       const safeTilesTotal = TOTAL_TILES - minesCount;
 
       // Auto-win if all safe gems are revealed
@@ -360,8 +669,8 @@ class MinesNewService {
 
       const betAmount = Number(round.bet_amount);
       const minesCount = Number(round.mines_count);
-      const multiplier = calculateMinesMultiplier(minesCount, revealedTiles.length);
-      const payout = Number((betAmount * multiplier).toFixed(4));
+      const { multiplier, maxPayout } = await this.getAdminMultiplier(connection, minesCount, revealedTiles.length);
+      const payout = this.applyPayoutCap(betAmount * multiplier, maxPayout);
       const profit = Number((payout - betAmount).toFixed(4));
 
       const [users] = await connection.execute(
@@ -432,10 +741,11 @@ class MinesNewService {
     const revealedTiles = parseJsonArray(round.revealed_json);
     const betAmount = Number(round.bet_amount);
     const minesCount = Number(round.mines_count);
-    const multiplier = revealedTiles.length > 0
-      ? calculateMinesMultiplier(minesCount, revealedTiles.length)
-      : 1;
-    const potentialWin = Number((betAmount * multiplier).toFixed(4));
+    const resolved = revealedTiles.length > 0
+      ? await this.getAdminMultiplier(pool, minesCount, revealedTiles.length)
+      : { multiplier: 1, maxPayout: null };
+    const multiplier = resolved.multiplier;
+    const potentialWin = this.applyPayoutCap(betAmount * multiplier, resolved.maxPayout);
 
     return {
       active: true,
@@ -544,14 +854,17 @@ class MinesNewService {
       throw new AppError(400, "VALIDATION_ERROR", "betAmount must be zero or a positive number.");
     }
 
+    const pool = this.poolProvider();
+    const configRow = await this.getAdminConfigRow(pool, mines);
     const data = [];
     for (let revealedCount = 1; revealedCount <= TOTAL_TILES - mines; revealedCount += 1) {
-      const multiplier = calculateMinesMultiplier(mines, revealedCount);
+      const { multiplier, maxPayout } = this.resolveMultiplierFromConfig(configRow, mines, revealedCount);
+      const payout = bet > 0 ? this.applyPayoutCap(bet * multiplier, maxPayout) : 0;
       data.push({
         gemsRevealed: revealedCount,
         multiplier,
-        payout: bet > 0 ? Number((bet * multiplier).toFixed(4)) : 0,
-        profit: bet > 0 ? Number((bet * multiplier - bet).toFixed(4)) : 0,
+        payout,
+        profit: bet > 0 ? Number((payout - bet).toFixed(4)) : 0,
       });
     }
     return {

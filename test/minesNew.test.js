@@ -13,11 +13,39 @@ function createMockDb(initialWallet = 1000) {
   const users = new Map([[10, { id: 10, username: "alice", mobile: "1234567890", wallet: initialWallet, winning_wallet: 0, bonus: 0, status: 1 }]]);
   const rounds = [];
   const walletHistory = [];
+  const adminConfigs = new Map();
 
   async function execute(sql, params = []) {
     const norm = sql.replace(/\s+/g, " ").trim();
-    if (norm.startsWith("CREATE TABLE IF NOT EXISTS mines_new_rounds")) {
+    if (norm.startsWith("CREATE TABLE IF NOT EXISTS mines_new_rounds") || norm.startsWith("CREATE TABLE IF NOT EXISTS mines_admin_config")) {
       return [{ affectedRows: 0 }, []];
+    }
+    if (norm.startsWith("SELECT forced_multiplier, step_multipliers_json, max_payout FROM mines_admin_config")) {
+      const cfg = adminConfigs.get(Number(params[0]));
+      return [cfg && cfg.enabled === 1 ? [cfg] : [], []];
+    }
+    if (norm.startsWith("SELECT id, mines_count, forced_multiplier, step_multipliers_json, max_payout, enabled, notes")) {
+      const list = Array.from(adminConfigs.values()).sort((a, b) => a.mines_count - b.mines_count);
+      return [list, []];
+    }
+    if (norm.startsWith("INSERT INTO mines_admin_config")) {
+      const mc = Number(params[0]);
+      adminConfigs.set(mc, {
+        id: mc,
+        mines_count: mc,
+        forced_multiplier: params[1],
+        step_multipliers_json: params[2],
+        max_payout: params[3],
+        enabled: params[4],
+        notes: params[5],
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+      return [{ affectedRows: 1 }, []];
+    }
+    if (norm.startsWith("DELETE FROM mines_admin_config WHERE mines_count = ?")) {
+      const existed = adminConfigs.delete(Number(params[0]));
+      return [{ affectedRows: existed ? 1 : 0 }, []];
     }
     if (norm.startsWith("SELECT id, wallet, status FROM users WHERE id = ?")) {
       const u = users.get(Number(params[0]));
@@ -305,4 +333,56 @@ test("MinesNewController exposes all gameplay, wallet, and leaderboard handlers"
   } finally {
     controller.service.poolProvider = origProvider;
   }
+});
+
+test("MinesNew admin multiplier config overrides reveal, cashout, and multiplier table per mines_count", async () => {
+  const db = createMockDb(1000);
+  const service = new MinesNewService(() => db.pool);
+
+  // 1. Set step multipliers + max payout for mines_count=3
+  const saved = await service.adminSetConfig({
+    mines_count: 3,
+    step_multipliers: { 1: 1.5, 2: 2.5 },
+    max_payout: 220,
+    enabled: true,
+    notes: "Custom 3-mines table",
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.minesCount, 3);
+  assert.deepEqual(saved.data.stepMultipliers, { "1": 1.5, "2": 2.5 });
+
+  const list = await service.adminGetConfig();
+  assert.equal(list.data.length, 1);
+  assert.equal(list.data[0].maxPayout, 220);
+
+  // 2. Multiplier table reflects custom step multipliers and payout cap
+  const multTable = await service.getMultipliers({ minesCount: 3, betAmount: 100 });
+  assert.equal(multTable.data[0].multiplier, 1.5);
+  assert.equal(multTable.data[0].payout, 150);
+  assert.equal(multTable.data[1].multiplier, 2.5);
+  assert.equal(multTable.data[1].payout, 220); // capped by max_payout=220
+
+  // 3. Gameplay reveal & cashout use the admin-configured multiplier
+  const started = await service.startRound({ userId: 10, betAmount: 100, minesCount: 3 });
+  const round = db.rounds.find((r) => r.round_id === started.roundId);
+  const mines = JSON.parse(round.mines_json);
+  const safeTiles = Array.from({ length: 25 }, (_, i) => i).filter((t) => !mines.includes(t));
+
+  const r1 = await service.revealTile({ userId: 10, roundId: started.roundId, tileIndex: safeTiles[0] });
+  assert.equal(r1.multiplier, 1.5);
+  assert.equal(r1.potentialWin, 150);
+
+  const r2 = await service.revealTile({ userId: 10, roundId: started.roundId, tileIndex: safeTiles[1] });
+  assert.equal(r2.multiplier, 2.5);
+  assert.equal(r2.potentialWin, 220);
+
+  const cashed = await service.cashout({ userId: 10, roundId: started.roundId });
+  assert.equal(cashed.multiplier, 2.5);
+  assert.equal(cashed.payout, 220);
+
+  // 4. Delete config resets back to default formula
+  const del = await service.adminDeleteConfig(3);
+  assert.equal(del.status, 200);
+  const afterDel = await service.getMultipliers({ minesCount: 3, betAmount: 100 });
+  assert.equal(afterDel.data[0].multiplier, calculateMinesMultiplier(3, 1));
 });
