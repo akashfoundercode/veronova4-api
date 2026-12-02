@@ -1010,7 +1010,7 @@ class PaymentService {
 
       const formattedRows = rows.map((row) => {
         const st = Number(row.status);
-        const statusLabel = st === 2 ? "Success" : st === 3 ? "Rejected" : "Pending";
+        const statusLabel = st === 2 ? "Success" : (st === 3 || st === 0) ? "Rejected" : "Pending";
         return {
           ...row,
           status: st,

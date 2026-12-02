@@ -5943,7 +5943,7 @@ class AdminService {
          LEFT JOIN users u ON u.id = w.user_id
          LEFT JOIN account_details a ON a.id = w.account_id
          WHERE ${orderIdFilter ? "w.order_id = ?" : "w.id = ?"}
-         ORDER BY (w.status IN (0, 1)) DESC, w.created_at DESC
+         ORDER BY (w.status = 1) DESC, w.created_at DESC
          LIMIT 1 FOR UPDATE`,
         [orderIdFilter || targetId],
       );
@@ -5961,7 +5961,7 @@ class AdminService {
       }
 
       const curStatus = Number(cur.status);
-      if ((isApprove && curStatus === 2) || (isReject && curStatus === 3)) {
+      if ((isApprove && curStatus === 2) || (isReject && (curStatus === 3 || curStatus === 0))) {
         if (txActive) {
           await runner.commit();
           txActive = false;
@@ -5973,14 +5973,20 @@ class AdminService {
         };
       }
 
-      if (curStatus !== 1 && curStatus !== 0) {
+      if (curStatus !== 1) {
         throw new AppError(400, "TRANSACTION_ALREADY_FINALIZED", "Withdrawal has already been processed or finalized.");
       }
 
+      const targetOrderId = cur.order_id ? String(cur.order_id) : null;
+      const updateWhere = targetOrderId
+        ? "order_id = ? AND status = 1 LIMIT 1"
+        : "id = ? AND status = 1 ORDER BY created_at DESC LIMIT 1";
+      const updateParam = targetOrderId || targetId;
+
       if (isApprove) {
         await runner.execute(
-          `UPDATE withdraw_histories SET status = 2, updated_at = CURRENT_TIMESTAMP WHERE ${orderIdFilter ? "order_id = ?" : "id = ?"}`,
-          [orderIdFilter || targetId],
+          `UPDATE withdraw_histories SET status = 2, updated_at = CURRENT_TIMESTAMP WHERE ${updateWhere}`,
+          [updateParam],
         );
       } else if (isReject) {
         const rejectMsg = data.rejectmsg ? String(data.rejectmsg).trim() : (data.msg ? String(data.msg).trim() : (data.remark ? String(data.remark).trim() : "Rejected by admin"));
@@ -5989,8 +5995,8 @@ class AdminService {
           [Number(cur.amount), Number(cur.user_id)],
         );
         await runner.execute(
-          `UPDATE withdraw_histories SET status = 3, rejectmsg = ?, remark = ?, updated_at = CURRENT_TIMESTAMP WHERE ${orderIdFilter ? "order_id = ?" : "id = ?"}`,
-          [rejectMsg, rejectMsg, orderIdFilter || targetId],
+          `UPDATE withdraw_histories SET status = 3, rejectmsg = ?, remark = ?, updated_at = CURRENT_TIMESTAMP WHERE ${updateWhere}`,
+          [rejectMsg, rejectMsg, updateParam],
         );
       }
 
