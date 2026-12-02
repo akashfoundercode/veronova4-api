@@ -2,6 +2,7 @@ process.env.NODE_ENV = "test";
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const app = require("../src/app");
+const agencyService = require("../src/modules/agency/agency.service");
 
 function testRoute(method, url, headers = {}, body = null) {
   return new Promise((resolve) => {
@@ -136,6 +137,105 @@ test("Agency Promotion - POST /api/invitation_bonus_claim", async () => {
     amount: 55,
   });
   assert.ok([200, 400].includes(res.statusCode));
+});
+
+test("MLM PublicApi - level_getuserbyrefid, commission_details, subordinate_userlist, commission_distribution", async () => {
+  const insertedHistory = [];
+  const updatedUsers = [];
+  const mockPool = {
+    async execute(sql, params = []) {
+      const norm = sql.replace(/\s+/g, " ").trim();
+      if (norm.startsWith("SELECT referral_code FROM users WHERE id = ?")) {
+        return [[{ referral_code: "REF10" }], []];
+      }
+      if (norm.includes("FROM users WHERE first_recharge != 0")) {
+        return [[
+          { id: 10, today_turnover: 0, referral_user_id: 1, u_id: "U10", first_recharge: 100, turnover: 0 },
+          { id: 11, today_turnover: 1000, referral_user_id: 10, u_id: "U11", first_recharge: 200, turnover: 500 },
+          { id: 12, today_turnover: 500, referral_user_id: 11, u_id: "U12", first_recharge: 100, turnover: 200 },
+        ], []];
+      }
+      if (norm.includes("FROM users") && norm.includes("yesterday_total_commission")) {
+        return [[
+          {
+            id: 11, username: "sub1", u_id: "U11", referral_user_id: 10,
+            today_turnover: 1000, turnover: 500, totalbet: 1500,
+            first_recharge: 200, deposit_balance: 300, total_payin: 300, no_of_payin: 1,
+            yesterday_payin: 100, yesterday_register: 1, yesterday_no_of_payin: 1, yesterday_first_deposit: 1,
+          },
+          {
+            id: 12, username: "sub2", u_id: "U12", referral_user_id: 11,
+            today_turnover: 500, turnover: 200, totalbet: 700,
+            first_recharge: 100, deposit_balance: 100, total_payin: 100, no_of_payin: 1,
+            yesterday_payin: 50, yesterday_register: 1, yesterday_no_of_payin: 1, yesterday_first_deposit: 0,
+          },
+        ], []];
+      }
+      if (norm.includes("FROM mlm_levels")) {
+        return [[
+          { id: 1, name: "Tier 1", count: 1, commission: 0.6, status: 1 },
+          { id: 2, name: "Tier 2", count: 2, commission: 0.18, status: 1 },
+        ], []];
+      }
+      if (norm.includes("FROM wallet_history")) {
+        return [[
+          { amount: 6.9, description: "1500", description_2: "2", created_at: "2026-12-01 00:00:00", updated_at: "2026-12-01 00:00:00" },
+        ], []];
+      }
+      if (norm.includes("SELECT u_id AS user_name, mobile")) {
+        return [[{ user_name: "U11", mobile: "9999999999", datetime: "2026-12-02 09:00:00" }], []];
+      }
+      if (norm.startsWith("INSERT INTO wallet_history")) {
+        insertedHistory.push(params);
+        return [{ affectedRows: 1 }, []];
+      }
+      if (norm.startsWith("UPDATE users SET turnover")) {
+        updatedUsers.push(params);
+        return [{ affectedRows: 1 }, []];
+      }
+      return [[], []];
+    },
+  };
+
+  // 1. level_getuserbyrefid
+  const lvl = await agencyService.getLevelUsersByRefId(10, mockPool);
+  assert.equal(lvl.user_id, 10);
+  assert.equal(lvl.user_refer_code, "REF10");
+  assert.equal(lvl.totaluser, "2");
+  assert.equal(lvl.totalcommission, "6.90");
+  assert.equal(lvl.userdata["Tier 1"].length, 1);
+  assert.equal(lvl.userdata["Tier 2"].length, 1);
+  assert.equal(lvl.levelwisecommission.at(-1).name, "all");
+
+  // 2. commission_details
+  const det = await agencyService.getCommissionDetails({ userid: 10, subtypeid: 23, date: "2026-12-01" }, mockPool);
+  assert.equal(det.status, 200);
+  assert.equal(det.message, "commission_details");
+  assert.equal(det.data[0].commission_payout, 6.9);
+
+  // 3. subordinate_userlist
+  const subs = await agencyService.getSubordinateUserList({ id: 10, type: 1 }, mockPool);
+  assert.equal(subs.status, 200);
+  assert.equal(subs.data[0].user_name, "U11");
+
+  // 4. commission_distribution
+  const dist = await agencyService.distributeCommissions(mockPool);
+  assert.equal(dist.status, 200);
+  assert.equal(dist.distributedCount, 2);
+  assert.equal(dist.totalCommission, 9.9);
+  assert.equal(insertedHistory.length, 2);
+  assert.equal(updatedUsers.length, 3);
+
+  // 5. Route wiring check
+  const routeRes = await testRoute("GET", "/api/level_getuserbyrefid");
+  assert.equal(routeRes.statusCode, 400);
+  assert.equal(routeRes.body.message, "The id field is required.");
+
+  const routeRes2 = await testRoute("GET", "/api/commission_details");
+  assert.equal(routeRes2.statusCode, 400);
+
+  const routeRes3 = await testRoute("GET", "/api/subordinate_userlist");
+  assert.equal(routeRes3.statusCode, 400);
 });
 
 

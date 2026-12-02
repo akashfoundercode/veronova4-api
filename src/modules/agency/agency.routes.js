@@ -105,5 +105,15 @@ router.get("/registerwithref", (req, res) => {
   return res.redirect(target);
 });
 
+// 9. PublicApiController MLM Routes (from veronova_testing)
+router.get("/level_getuserbyrefid", controller.levelGetUserByRefId);
+router.post("/level_getuserbyrefid", controller.levelGetUserByRefId);
+router.get("/commission_details", controller.commissionDetails);
+router.post("/commission_details", controller.commissionDetails);
+router.get("/subordinate_userlist", controller.subordinateUserList);
+router.post("/subordinate_userlist", controller.subordinateUserList);
+router.get("/commission_distribution", controller.commissionDistribution);
+router.post("/commission_distribution", controller.commissionDistribution);
+
 module.exports = router;
 

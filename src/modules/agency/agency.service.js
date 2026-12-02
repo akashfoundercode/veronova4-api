@@ -719,6 +719,370 @@ async function claimInvitationBonus({ userId, inviteId, amount }) {
   };
 }
 
+/**
+ * 8. Level-wise MLM users & commission summary (matches PublicApiController@level_getuserbyrefid)
+ */
+async function getLevelUsersByRefId(userId, poolOverride = null) {
+  const numericId = Number.parseInt(userId, 10);
+  if (!numericId || Number.isNaN(numericId)) {
+    return { status: 400, message: "The id field is required." };
+  }
+
+  const runQuery = async (sql, params = []) => {
+    if (poolOverride) return poolOverride.execute(sql, params);
+    return dbQuery(sql, params);
+  };
+
+  const userRefRes = await runQuery("SELECT referral_code FROM users WHERE id = ? LIMIT 1", [numericId]);
+  const referCode = userRefRes?.[0]?.[0]?.referral_code ?? null;
+
+  const usersRes = await runQuery(
+    `SELECT id, username, today_turnover, total_payin, no_of_payin, referral_user_id,
+            yesterday_payin, yesterday_register, referral_code, yesterday_first_deposit,
+            yesterday_no_of_payin, deposit_balance, yesterday_total_commission,
+            u_id, totalbet, first_recharge, turnover
+     FROM users`,
+  );
+  const userData = usersRes?.[0] || [];
+
+  const levelsRes = await runQuery("SELECT id, name, count, commission, status FROM mlm_levels ORDER BY id ASC");
+  const mlmLevelData = levelsRes?.[0]?.length > 0 ? levelsRes[0] : DEFAULT_MLM_LEVELS;
+
+  const alldata = {};
+  let lastLevelName = mlmLevelData[mlmLevelData.length - 1]?.name || "Tier 6";
+
+  for (let idx = 0; idx < mlmLevelData.length; idx += 1) {
+    const mlmLevel = mlmLevelData[idx];
+    const name = mlmLevel.name;
+    const commission = Number(mlmLevel.commission || 0);
+    const parentIds = idx === 0
+      ? [numericId]
+      : (alldata[mlmLevelData[idx - 1].name] || []).map((item) => item.user_id);
+
+    const parentSet = new Set(parentIds.map(Number));
+    const filteredUsers = userData.filter((u) => parentSet.has(Number(u.referral_user_id)));
+
+    alldata[name] = filteredUsers.map((item) => {
+      const todayTurnover = Number(item.today_turnover || 0);
+      const todays = todayTurnover * commission * 0.01;
+      return {
+        user_id: item.id,
+        u_id: item.u_id,
+        totalbet: Number(item.totalbet || 0),
+        username: item.username,
+        first_recharge: Number(item.first_recharge || 0),
+        deposit_amount: Number(item.deposit_balance || 0),
+        turnover: Number(item.turnover || 0),
+        today_turnover: todayTurnover,
+        commission: todays.toFixed(2),
+        total_payin: Number(item.total_payin || 0),
+        no_of_payin: Number(item.no_of_payin || 0),
+        yesterday_payin: Number(item.yesterday_payin || 0),
+        yesterday_register: Number(item.yesterday_register || 0),
+        yesterday_no_of_payin: Number(item.yesterday_no_of_payin || 0),
+        yesterday_first_deposit: Number(item.yesterday_first_deposit || 0),
+      };
+    });
+    lastLevelName = name;
+  }
+
+  let totalcommission = 0;
+  let totaluser = 0;
+  const datalevelcome = [];
+  let numofpayindirect = 0;
+  let numofpayteam = 0;
+  let payinAmountDirect = 0;
+  let payinAmountTeam = 0;
+  let noUserDirect = 0;
+  let noUserTeam = 0;
+  let noOfFristPayinDirect = 0;
+  let noOfFristPayinTeam = 0;
+  const yesterdayTotalCommission = 0;
+
+  let yesterdayPayinDirect = 0;
+  let yesterdayRegisterDirect = 0;
+  const yesterdayNoOfPayinDirect = 0;
+  let yesterdayFirstDepositDirect = 0;
+
+  let yesterdayPayinTeam = 0;
+  let yesterdayRegisterTeam = 0;
+  let yesterdayNoOfPayinTeam = 0;
+  let yesterdayFirstDepositTeam = 0;
+
+  let depositNumberAll = 0;
+  let depositAmountAll = 0;
+  let firstRechargeAll = 0;
+  const noOfFirstRechageAll = 0;
+  const totalBetAll = 0;
+  const totalBetAmountAll = 0;
+
+  for (let idx = 0; idx < mlmLevelData.length; idx += 1) {
+    const name = mlmLevelData[idx].name;
+    let levelcom = 0;
+    let depositNumber = 0;
+    let depositAmount = 0;
+    let firstRecharge = 0;
+    let noOfFirstRechage = 0;
+    let totalBet = 0;
+    let totalBetAmount = 0;
+
+    for (const obj of alldata[name] || []) {
+      const objComm = Number(obj.commission || 0);
+      totalcommission += objComm;
+      depositNumberAll += Number(obj.total_payin || 0);
+      depositAmountAll += Number(obj.no_of_payin || 0);
+      firstRechargeAll += Number(obj.first_recharge || 0);
+      totaluser += 1;
+      levelcom += objComm;
+
+      if (idx === 0 || String(name).toLowerCase() === "tier 1") {
+        payinAmountDirect += Number(obj.total_payin || 0);
+        noUserDirect += 1;
+        if (Number(obj.yesterday_payin || 0) !== 0) {
+          numofpayindirect += 1;
+          noOfFristPayinDirect += 1;
+        }
+        yesterdayPayinDirect += Number(obj.yesterday_payin || 0);
+        yesterdayRegisterDirect = Number(obj.yesterday_register || 0);
+        yesterdayFirstDepositDirect += Number(obj.yesterday_first_deposit || 0);
+      } else {
+        payinAmountTeam += Number(obj.total_payin || 0);
+        noUserTeam += 1;
+        if (Number(obj.total_payin || 0) !== 0) noOfFristPayinTeam += 1;
+        if (Number(obj.no_of_payin || 0) !== 0) numofpayteam += 1;
+
+        if (name !== lastLevelName) {
+          if (Number(obj.first_recharge || 0) > 0) {
+            firstRecharge += Number(obj.first_recharge || 0);
+            noOfFirstRechage += 1;
+          }
+          totalBetAmount += Number(obj.today_turnover || 0) + Number(obj.turnover || 0);
+          totalBet += Number(obj.totalbet || 0);
+          depositNumber += Number(obj.no_of_payin || 0);
+          depositAmount += Number(obj.total_payin || 0);
+          yesterdayPayinTeam += Number(obj.yesterday_payin || 0);
+          yesterdayRegisterTeam += Number(obj.yesterday_register || 0);
+          yesterdayNoOfPayinTeam += Number(obj.yesterday_no_of_payin || 0);
+          yesterdayFirstDepositTeam += Number(obj.yesterday_first_deposit || 0);
+        }
+      }
+    }
+
+    datalevelcome.push({
+      count: (alldata[name] || []).length,
+      name,
+      commission: levelcom.toFixed(2),
+      total_payin: depositAmount,
+      no_of_payin: depositNumber,
+      first_recharge: firstRecharge,
+      no_of_people: noOfFirstRechage,
+      totalbet: totalBet,
+      total_bet_amount: totalBetAmount,
+    });
+  }
+
+  datalevelcome.push({
+    count: totaluser,
+    name: "all",
+    commission: totalcommission.toFixed(2),
+    total_payin: depositNumberAll,
+    no_of_payin: depositAmountAll,
+    first_recharge: firstRechargeAll,
+    no_of_people: noOfFirstRechageAll,
+    totalbet: totalBetAll,
+    total_bet_amount: totalBetAmountAll,
+  });
+
+  return {
+    direct_user_count: yesterdayRegisterDirect,
+    numofpayindirect: yesterdayNoOfPayinDirect,
+    noUserDirect: yesterdayRegisterDirect,
+    noOfFristPayinDirect: numofpayindirect,
+    payinAmountDirect: yesterdayPayinDirect,
+    indirect_user_count: yesterdayRegisterTeam,
+    numofpayteam: yesterdayNoOfPayinTeam,
+    payinAmountTeam: yesterdayPayinTeam,
+    noUserTeam: yesterdayRegisterTeam,
+    noOfFristPayinTeam: yesterdayFirstDepositTeam,
+    total_payin_direct: payinAmountDirect,
+    total_register_direct: noUserDirect,
+    total_no_of_payin_direct: numofpayindirect,
+    total_first_deposit_direct: noOfFristPayinDirect,
+    total_payin_team: payinAmountTeam,
+    total_register_team: noUserTeam,
+    total_no_of_payin_team: numofpayteam,
+    total_first_deposit_team: noOfFristPayinTeam,
+    totaluser: String(totaluser),
+    totalcommission: totalcommission.toFixed(2),
+    yesterday_totalcommission: yesterdayTotalCommission.toFixed(2),
+    user_refer_code: referCode,
+    levelwisecommission: datalevelcome,
+    user_id: numericId,
+    userdata: alldata,
+  };
+}
+
+/**
+ * 9. Commission Details from wallet_history (matches PublicApiController@commission_details)
+ */
+async function getCommissionDetails({ userid, subtypeid, date }, poolOverride = null) {
+  const uid = Number.parseInt(userid, 10);
+  const subId = Number.parseInt(subtypeid, 10);
+  const dateFilter = date ? String(date).trim() : "";
+
+  if (!uid || Number.isNaN(uid) || !subId || Number.isNaN(subId) || !dateFilter) {
+    return { status: 400, message: "userid, subtypeid and date are required.", data: [] };
+  }
+
+  const runQuery = async (sql, params = []) => {
+    if (poolOverride) return poolOverride.execute(sql, params);
+    return dbQuery(sql, params);
+  };
+
+  const res = await runQuery(
+    "SELECT amount, description, description_2, created_at, updated_at FROM wallet_history WHERE userid = ? AND subtypeid = ? AND created_at LIKE ?",
+    [uid, subId, `%${dateFilter}%`],
+  );
+  const rows = res?.[0] || [];
+  if (rows.length === 0) {
+    return { status: 400, message: "Not found..!", data: [] };
+  }
+
+  const data = rows.map((item) => ({
+    number_of_bettors: item.description_2 ?? null,
+    bet_amount: item.description ?? null,
+    commission_payout: Number(item.amount || 0),
+    date: item.created_at ?? null,
+    settlement_date: item.updated_at ?? null,
+  }));
+
+  return {
+    status: 200,
+    message: "commission_details",
+    data,
+  };
+}
+
+/**
+ * 10. Subordinate User List by date filter (matches PublicApiController@subordinate_userlist)
+ */
+async function getSubordinateUserList({ id, type }, poolOverride = null) {
+  const uid = Number.parseInt(id, 10);
+  const filterType = Number.parseInt(type, 10);
+  if (!uid || Number.isNaN(uid) || !type) {
+    return { status: 400, message: "id and type are required.", data: [] };
+  }
+
+  const runQuery = async (sql, params = []) => {
+    if (poolOverride) return poolOverride.execute(sql, params);
+    return dbQuery(sql, params);
+  };
+
+  let sql;
+  if (filterType === 1) {
+    sql = "SELECT u_id AS user_name, mobile, created_at AS datetime FROM users WHERE referral_user_id = ? AND DATE(created_at) = CURDATE()";
+  } else if (filterType === 2) {
+    sql = "SELECT u_id AS user_name, mobile, created_at AS datetime FROM users WHERE referral_user_id = ? AND DATE(created_at) = DATE_SUB(CURDATE(), INTERVAL 1 DAY)";
+  } else {
+    sql = "SELECT u_id AS user_name, mobile, created_at AS datetime FROM users WHERE referral_user_id = ? AND created_at BETWEEN DATE_SUB(CURDATE(), INTERVAL 1 MONTH) AND CURDATE()";
+  }
+
+  const res = await runQuery(sql, [uid]);
+  const list = res?.[0] || [];
+  if (list.length === 0) {
+    return { status: 400, message: "Not found..!", data: [] };
+  }
+
+  return {
+    status: 200,
+    message: "Invitation rewards rule",
+    data: list,
+  };
+}
+
+/**
+ * 11. Batch Commission Distribution across all eligible users (matches PublicApiController@commission_distribution)
+ */
+async function distributeCommissions(poolOverride = null) {
+  const runQuery = async (sql, params = []) => {
+    if (poolOverride) return poolOverride.execute(sql, params);
+    return dbQuery(sql, params);
+  };
+
+  const usersRes = await runQuery(
+    "SELECT id, today_turnover, referral_user_id, u_id, first_recharge, turnover FROM users WHERE first_recharge != 0",
+  );
+  const userData = usersRes?.[0] || [];
+
+  const levelsRes = await runQuery("SELECT id, name, count, commission, status FROM mlm_levels ORDER BY id ASC");
+  const mlmLevelData = levelsRes?.[0]?.length > 0 ? levelsRes[0] : DEFAULT_MLM_LEVELS;
+
+  let totalDistributed = 0;
+  let distributedCount = 0;
+
+  for (const user of userData) {
+    const uid = Number(user.id);
+    const allData = {};
+    let totalUserComm = 0;
+    let noOfBet = 0;
+    let betAmount = 0;
+
+    for (let idx = 0; idx < mlmLevelData.length; idx += 1) {
+      const mlmLevel = mlmLevelData[idx];
+      const name = mlmLevel.name;
+      const rate = Number(mlmLevel.commission || 0);
+      const parentIds = idx === 0
+        ? [uid]
+        : (allData[mlmLevelData[idx - 1].name] || []).map((x) => x.user_id);
+
+      const parentSet = new Set(parentIds.map(Number));
+      const filtered = userData.filter((u) => parentSet.has(Number(u.referral_user_id)));
+
+      allData[name] = filtered.map((item) => {
+        const todayT = Number(item.today_turnover || 0);
+        if (todayT > 0) {
+          noOfBet += 1;
+          betAmount += todayT;
+        }
+        const comm = Number((todayT * rate * 0.01).toFixed(2));
+        totalUserComm += comm;
+        return { user_id: item.id, commission: comm };
+      });
+    }
+
+    if (totalUserComm > 0) {
+      await runQuery(
+        `INSERT INTO wallet_history (userid, amount, subtypeid, description, description_2, created_at)
+         VALUES (?, ?, 23, ?, ?, NOW())`,
+        [uid, Number(totalUserComm.toFixed(2)), String(betAmount), String(noOfBet)],
+      );
+      totalDistributed += totalUserComm;
+      distributedCount += 1;
+    }
+
+    await runQuery(
+      `UPDATE users
+       SET turnover = COALESCE(turnover, 0) + COALESCE(today_turnover, 0),
+           today_turnover = 0,
+           bonus_wallet = COALESCE(bonus_wallet, 0) + ?,
+           recharge = COALESCE(recharge, 0) + ?,
+           yesterday_no_of_payin = 0,
+           yesterday_first_deposit = 0,
+           yesterday_total_commission = 0,
+           yesterday_register = 0
+       WHERE id = ?`,
+      [Number(totalUserComm.toFixed(2)), Number(totalUserComm.toFixed(2)), uid],
+    );
+  }
+
+  return {
+    status: 200,
+    message: "Commission distribution completed",
+    distributedCount,
+    totalCommission: Number(totalDistributed.toFixed(2)),
+  };
+}
+
 module.exports = {
   getPromotionData,
   getNewSubordinates,
@@ -728,5 +1092,9 @@ module.exports = {
   getInvitationBonusList,
   claimInvitationBonus,
   getAllSubordinates,
+  getLevelUsersByRefId,
+  getCommissionDetails,
+  getSubordinateUserList,
+  distributeCommissions,
   DEFAULT_MLM_LEVELS,
 };

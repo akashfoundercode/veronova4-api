@@ -144,6 +144,50 @@ async function claimInvitationBonus(req, res, next) {
   }
 }
 
+async function levelGetUserByRefId(req, res, next) {
+  try {
+    const id = req.query?.id ?? req.body?.id;
+    const result = await agencyService.getLevelUsersByRefId(id);
+    return res.status(result.status || 200).json(result);
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function commissionDetails(req, res, next) {
+  try {
+    const result = await agencyService.getCommissionDetails({
+      userid: req.query?.userid ?? req.body?.userid,
+      subtypeid: req.query?.subtypeid ?? req.body?.subtypeid,
+      date: req.query?.date ?? req.query?.created_at ?? req.body?.date ?? req.body?.created_at,
+    });
+    return res.status(result.status || 200).json(result);
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function subordinateUserList(req, res, next) {
+  try {
+    const result = await agencyService.getSubordinateUserList({
+      id: req.query?.id ?? req.body?.id,
+      type: req.query?.type ?? req.body?.type,
+    });
+    return res.status(result.status || 200).json(result);
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function commissionDistribution(req, res, next) {
+  try {
+    const result = await agencyService.distributeCommissions();
+    return res.status(result.status || 200).json(result);
+  } catch (error) {
+    return next(error);
+  }
+}
+
 module.exports = {
   getPromotionData,
   getNewSubordinates,
@@ -152,5 +196,9 @@ module.exports = {
   calculateTurnovers,
   getInvitationBonusList,
   claimInvitationBonus,
+  levelGetUserByRefId,
+  commissionDetails,
+  subordinateUserList,
+  commissionDistribution,
 };
 
