@@ -1008,10 +1008,21 @@ class PaymentService {
         params,
       );
 
+      const formattedRows = rows.map((row) => {
+        const st = Number(row.status);
+        const statusLabel = st === 2 ? "Success" : st === 3 ? "Rejected" : "Pending";
+        return {
+          ...row,
+          status: st,
+          status_name: statusLabel,
+          status_text: statusLabel,
+        };
+      });
+
       return {
-        message: rows.length ? "Successfully" : "No record found",
-        status: rows.length ? 200 : 400,
-        data: rows,
+        message: formattedRows.length ? "Successfully" : "No record found",
+        status: formattedRows.length ? 200 : 400,
+        data: formattedRows,
       };
     } catch (_) {
       return {
