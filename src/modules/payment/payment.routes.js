@@ -83,6 +83,20 @@ router.get("/add-account", controller.addAccount);
 router.post("/add_bank", controller.addAccount);
 router.post("/add-bank", controller.addAccount);
 
+// Update / Edit Bank Account routes
+router.post("/account_update/:id", controller.accountUpdate);
+router.put("/account_update/:id", controller.accountUpdate);
+router.patch("/account_update/:id", controller.accountUpdate);
+router.post("/account_update", controller.accountUpdate);
+router.put("/account_update", controller.accountUpdate);
+router.post("/account-update/:id", controller.accountUpdate);
+router.put("/account-update/:id", controller.accountUpdate);
+router.post("/account-update", controller.accountUpdate);
+router.post("/update_account/:id", controller.accountUpdate);
+router.post("/update_account", controller.accountUpdate);
+router.post("/edit_account/:id", controller.accountUpdate);
+router.post("/edit_account", controller.accountUpdate);
+
 // 7. IFSC Code Details (matching Laravel IfscApiController@getIfscDetails)
 router.get("/get-ifsc-details", controller.getIfscDetails);
 router.post("/get-ifsc-details", controller.getIfscDetails);

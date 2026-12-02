@@ -288,6 +288,49 @@ async function addAccount(req, res) {
   return res.status(result.status || 200).json(result);
 }
 
+// 18b. Update Account (/api/account_update/:id)
+async function accountUpdate(req, res) {
+  const body = req.body || {};
+  const query = req.query || {};
+  const params = req.params || {};
+
+  const id = params.id || body.id || body.account_id || query.id || query.account_id || null;
+  const user_id =
+    body.user_id ||
+    body.userid ||
+    body.userId ||
+    query.user_id ||
+    query.userid ||
+    req.user?.id ||
+    req.auth?.tokenId ||
+    req.headers?.["user-id"] ||
+    req.headers?.userid ||
+    null;
+
+  if (!id && !user_id) {
+    return res.status(400).json({ status: 400, message: "The account id or user_id field is required." });
+  }
+
+  const name = body.name ?? body.account_holder_name ?? body.account_holder ?? body.holder_name ?? body.holderName ?? query.name;
+  const account_number = body.account_number ?? body.account_no ?? body.accountno ?? body.accountNo ?? body.acc_no ?? query.account_number;
+  const ifsc_code = body.ifsc_code ?? body.ifsc ?? body.ifscCode ?? query.ifsc_code;
+  const bank_name = body.bank_name ?? body.bankName ?? body.bname ?? body.bank ?? query.bank_name;
+  const branch = body.branch ?? body.branch_name ?? body.branchName ?? query.branch;
+  const upi_id = body.upi_id ?? body.upi ?? query.upi_id;
+
+  const result = await service.updateAccount({
+    id,
+    user_id,
+    name,
+    account_number,
+    ifsc_code,
+    bank_name,
+    branch,
+    upi_id,
+  });
+  return res.status(result.status || 200).json(result);
+}
+
 // 19. Get IFSC Details (Razorpay IFSC lookup)
 async function getIfscDetails(req, res) {
   const ifsc = req.query?.ifsc || req.params?.ifsc || req.body?.ifsc;
@@ -440,6 +483,7 @@ module.exports = {
   withdrawHistory,
   accountView,
   addAccount,
+  accountUpdate,
   getIfscDetails,
   extraFirstDepositBonus,
   usdtAccountView,

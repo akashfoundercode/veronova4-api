@@ -1147,6 +1147,119 @@ class PaymentService {
     }
   }
 
+  // 17b. Update Bank Account (/api/account_update/:id)
+  async updateAccount({ id = null, user_id = null, name, account_number, ifsc_code, bank_name, branch, upi_id }) {
+    await this.ensureTables();
+    try {
+      const pool = this.getPool();
+      const targetId = id !== null && id !== undefined ? Number.parseInt(id, 10) : null;
+      const targetUserId = user_id !== null && user_id !== undefined ? Number.parseInt(user_id, 10) : null;
+
+      let existingRows = [];
+      if (targetId && !Number.isNaN(targetId)) {
+        if (targetUserId && !Number.isNaN(targetUserId)) {
+          const [rows] = await pool.execute(
+            "SELECT * FROM account_details WHERE id = ? AND user_id = ? LIMIT 1",
+            [targetId, targetUserId],
+          );
+          existingRows = rows;
+        }
+        if (!existingRows.length) {
+          const [rows] = await pool.execute(
+            "SELECT * FROM account_details WHERE id = ? LIMIT 1",
+            [targetId],
+          );
+          existingRows = rows;
+        }
+        if (!existingRows.length) {
+          const [rows] = await pool.execute(
+            "SELECT * FROM account_details WHERE user_id = ? ORDER BY id DESC LIMIT 1",
+            [targetId],
+          );
+          existingRows = rows;
+        }
+      } else if (targetUserId && !Number.isNaN(targetUserId)) {
+        const [rows] = await pool.execute(
+          "SELECT * FROM account_details WHERE user_id = ? ORDER BY id DESC LIMIT 1",
+          [targetUserId],
+        );
+        existingRows = rows;
+      }
+
+      const current = existingRows[0];
+      if (!current) {
+        return { status: 404, message: "Bank account not found." };
+      }
+
+      const nextName = name !== undefined && name !== "" ? name : current.name;
+      const nextAccNo = account_number !== undefined && account_number !== "" ? account_number : current.account_number;
+      const nextIfsc = ifsc_code !== undefined && ifsc_code !== "" ? ifsc_code : current.ifsc_code;
+      const nextBank = bank_name !== undefined && bank_name !== "" ? bank_name : current.bank_name;
+      const nextBranch = branch !== undefined ? branch : (current.branch || "");
+      const nextUpi = upi_id !== undefined ? upi_id : (current.upi_id ?? null);
+
+      const [dupRows] = await pool.execute(
+        "SELECT id FROM account_details WHERE account_number = ? AND id != ? LIMIT 1",
+        [nextAccNo, current.id],
+      );
+      if (dupRows.length) {
+        return { status: 400, message: "The account number has already been taken." };
+      }
+
+      try {
+        await pool.execute(
+          `UPDATE account_details
+           SET name = ?, account_number = ?, ifsc_code = ?, bank_name = ?, branch = ?, upi_id = ?, updated_at = NOW()
+           WHERE id = ?`,
+          [nextName, nextAccNo, nextIfsc, nextBank, nextBranch, nextUpi, current.id],
+        );
+      } catch (updateErr) {
+        if (updateErr && (updateErr.code === "ER_BAD_FIELD_ERROR" || String(updateErr.message).includes("Unknown column"))) {
+          try {
+            await pool.execute(
+              `UPDATE account_details
+               SET name = ?, account_number = ?, ifsc_code = ?, bank_name = ?, branch = ?, updated_at = NOW()
+               WHERE id = ?`,
+              [nextName, nextAccNo, nextIfsc, nextBank, nextBranch, current.id],
+            );
+          } catch (fallbackErr) {
+            if (fallbackErr && (fallbackErr.code === "ER_BAD_FIELD_ERROR" || String(fallbackErr.message).includes("Unknown column"))) {
+              await pool.execute(
+                `UPDATE account_details
+                 SET name = ?, account_number = ?, ifsc_code = ?, bank_name = ?
+                 WHERE id = ?`,
+                [nextName, nextAccNo, nextIfsc, nextBank, current.id],
+              );
+            } else {
+              throw fallbackErr;
+            }
+          }
+        } else {
+          throw updateErr;
+        }
+      }
+
+      return {
+        status: 200,
+        message: "Account updated successfully!",
+        account_id: current.id,
+        data: {
+          id: current.id,
+          user_id: current.user_id,
+          name: nextName,
+          account_number: nextAccNo,
+          ifsc_code: nextIfsc,
+          bank_name: nextBank,
+          branch: nextBranch,
+          upi_id: nextUpi,
+          status: current.status ?? 1,
+        },
+      };
+    } catch (e) {
+      return { status: 400, message: e.message || "Failed to update bank account." };
+    }
+  }
+
   // 18. Get IFSC Details (matching Laravel IfscApiController@getIfscDetails)
   async getIfscDetails(ifscCode) {
     if (!ifscCode || typeof ifscCode !== "string") {

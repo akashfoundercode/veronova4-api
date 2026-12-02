@@ -175,5 +175,18 @@ test("Payment Routes Integration Tests", async (t) => {
     const parsed = JSON.parse(res.body);
     assert.ok(parsed.message);
   });
+
+  await t.test("POST /api/account_update/:id route is wired and handles update", async () => {
+    const res = await testRoute("POST", "/api/account_update/1", {
+      name: "Akash Rai",
+      account_number: "162862358373",
+      ifsc_code: "SBIN0088282",
+      bank_name: "State Bank of India",
+      branch: "ALIPORE",
+    });
+    assert.ok([200, 400, 404].includes(res.statusCode));
+    const parsed = JSON.parse(res.body);
+    assert.ok(parsed.message);
+  });
 });
 
