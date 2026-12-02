@@ -5927,6 +5927,7 @@ class AdminService {
         txActive = true;
       }
 
+      const orderIdFilter = data.order_id ? String(data.order_id).trim() : null;
       const [existing] = await runner.execute(
         `SELECT
            w.*,
@@ -5941,8 +5942,10 @@ class AdminService {
          FROM withdraw_histories w
          LEFT JOIN users u ON u.id = w.user_id
          LEFT JOIN account_details a ON a.id = w.account_id
-         WHERE w.id = ? LIMIT 1 FOR UPDATE`,
-        [targetId],
+         WHERE ${orderIdFilter ? "w.order_id = ?" : "w.id = ?"}
+         ORDER BY (w.status IN (0, 1)) DESC, w.created_at DESC
+         LIMIT 1 FOR UPDATE`,
+        [orderIdFilter || targetId],
       );
       if (existing.length === 0) {
         throw new AppError(404, "WITHDRAWAL_NOT_FOUND", `Withdrawal with ID '${targetId}' not found`);
@@ -5957,14 +5960,27 @@ class AdminService {
         throw new AppError(400, "VALIDATION_ERROR", "Status or action must be 'approve' / 'approved' or 'reject'.");
       }
 
-      if (Number(cur.status) !== 1) {
+      const curStatus = Number(cur.status);
+      if ((isApprove && curStatus === 2) || (isReject && curStatus === 3)) {
+        if (txActive) {
+          await runner.commit();
+          txActive = false;
+        }
+        return {
+          success: true,
+          message: isApprove ? "Withdrawal approved successfully" : "Withdrawal rejected successfully",
+          data: cur,
+        };
+      }
+
+      if (curStatus !== 1 && curStatus !== 0) {
         throw new AppError(400, "TRANSACTION_ALREADY_FINALIZED", "Withdrawal has already been processed or finalized.");
       }
 
       if (isApprove) {
         await runner.execute(
-          "UPDATE withdraw_histories SET status = 2, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-          [targetId],
+          `UPDATE withdraw_histories SET status = 2, updated_at = CURRENT_TIMESTAMP WHERE ${orderIdFilter ? "order_id = ?" : "id = ?"}`,
+          [orderIdFilter || targetId],
         );
       } else if (isReject) {
         const rejectMsg = data.rejectmsg ? String(data.rejectmsg).trim() : (data.msg ? String(data.msg).trim() : (data.remark ? String(data.remark).trim() : "Rejected by admin"));
@@ -5973,8 +5989,8 @@ class AdminService {
           [Number(cur.amount), Number(cur.user_id)],
         );
         await runner.execute(
-          "UPDATE withdraw_histories SET status = 3, rejectmsg = ?, remark = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-          [rejectMsg, rejectMsg, targetId],
+          `UPDATE withdraw_histories SET status = 3, rejectmsg = ?, remark = ?, updated_at = CURRENT_TIMESTAMP WHERE ${orderIdFilter ? "order_id = ?" : "id = ?"}`,
+          [rejectMsg, rejectMsg, orderIdFilter || targetId],
         );
       }
 
