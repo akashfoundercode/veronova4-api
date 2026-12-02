@@ -5911,8 +5911,9 @@ class AdminService {
     const pool = this.poolProvider();
     await ensureWithdrawHistoriesTable(pool);
 
-    const targetId = Number(data.id ?? data.Id ?? data.paramsId);
-    if (!Number.isInteger(targetId) || targetId <= 0) {
+    const rawId = data.id ?? data.Id ?? data.paramsId;
+    const targetId = rawId !== null && rawId !== undefined && String(rawId).trim() !== "" ? Number(rawId) : NaN;
+    if (!Number.isInteger(targetId) || targetId < 0) {
       throw new AppError(400, "VALIDATION_ERROR", "Valid withdrawal ID is required.");
     }
 

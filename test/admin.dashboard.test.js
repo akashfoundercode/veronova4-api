@@ -450,3 +450,34 @@ test("dashboard endpoint requires a bearer token", async () => {
     throw err;
   }
 });
+
+test("admin updateWithdrawalStatus accepts withdrawal ID 0 and rejects blank/null ID", async () => {
+  const { AdminService } = require("../src/modules/admin/admin.service");
+  let updatedId = null;
+  const mockPool = {
+    async execute(sql, params = []) {
+      const norm = sql.replace(/\s+/g, " ").trim();
+      if (norm.startsWith("CREATE TABLE")) return [{ affectedRows: 0 }, []];
+      if (norm.includes("FROM withdraw_histories w")) {
+        return [[{ id: 0, user_id: 1, amount: 100, status: 1 }], []];
+      }
+      if (norm.startsWith("UPDATE withdraw_histories SET status = 3")) {
+        updatedId = params.at(-1);
+        return [{ affectedRows: 1 }, []];
+      }
+      if (norm.startsWith("UPDATE users SET wallet")) {
+        return [{ affectedRows: 1 }, []];
+      }
+      return [[], []];
+    },
+  };
+  const service = new AdminService(() => mockPool);
+  const res = await service.updateWithdrawalStatus({ id: 0, status: 3, action: "reject" });
+  assert.equal(updatedId, 0);
+  assert.ok(res.message);
+
+  await assert.rejects(
+    () => service.updateWithdrawalStatus({ id: "", action: "reject" }),
+    (err) => err.statusCode === 400 && err.message === "Valid withdrawal ID is required.",
+  );
+});
