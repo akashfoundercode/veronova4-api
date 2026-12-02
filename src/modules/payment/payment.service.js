@@ -18,6 +18,31 @@ function getPaymentBaseUrl(req) {
   return "https://api.wingo4all.site";
 }
 
+function formatIstDateTime(val) {
+  if (!val) return null;
+  if (val instanceof Date) {
+    if (Number.isNaN(val.getTime())) return null;
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    }).formatToParts(val);
+    const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+    return `${map.year}-${map.month}-${map.day} ${map.hour}:${map.minute}:${map.second}`;
+  }
+  const str = String(val).trim();
+  if (!str) return null;
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}.*Z$/.test(str)) {
+    return formatIstDateTime(new Date(str));
+  }
+  return str.slice(0, 19).replace("T", " ");
+}
+
 class PaymentService {
   constructor(poolProvider = getPool) {
     this.poolProvider = poolProvider;
@@ -964,7 +989,7 @@ class PaymentService {
         status_label: Number(r.status) === 2 ? "Success" : Number(r.status) === 3 ? "Failed" : "Pending",
         order_id: r.order_id,
         typeimage: r.typeimage,
-        created_at: r.created_at,
+        created_at: formatIstDateTime(r.created_at),
       }));
 
       return {
@@ -1019,6 +1044,7 @@ class PaymentService {
         const statusLabel = st === 2 ? "Success" : (st === 3 || st === 0) ? "Rejected" : "Pending";
         return {
           ...row,
+          created_at: formatIstDateTime(row.created_at),
           status: st,
           status_name: statusLabel,
           status_text: statusLabel,

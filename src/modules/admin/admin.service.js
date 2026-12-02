@@ -814,9 +814,7 @@ function formatBanner(row, baseUrl = "") {
   const activityImageUrl = resolveImageUrl(rawActivityImageUrl, baseUrl);
 
   const dateVal = row.created_at || row.updated_at;
-  const dateStr = dateVal instanceof Date
-    ? dateVal.toISOString().slice(0, 19).replace("T", " ")
-    : (dateVal ? String(dateVal).slice(0, 19).replace("T", " ") : null);
+  const dateStr = formatIstDateTime(dateVal);
 
   return {
     "#": id,
@@ -938,6 +936,31 @@ async function ensurePayinsTable(pool) {
   }
 }
 
+function formatIstDateTime(val) {
+  if (!val) return null;
+  if (val instanceof Date) {
+    if (Number.isNaN(val.getTime())) return null;
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    }).formatToParts(val);
+    const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+    return `${map.year}-${map.month}-${map.day} ${map.hour}:${map.minute}:${map.second}`;
+  }
+  const str = String(val).trim();
+  if (!str) return null;
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}.*Z$/.test(str)) {
+    return formatIstDateTime(new Date(str));
+  }
+  return str.slice(0, 19).replace("T", " ");
+}
+
 function formatDeposit(row) {
   if (!row) return null;
   const id = Number(row.id);
@@ -955,9 +978,7 @@ function formatDeposit(row) {
   }
 
   const dateVal = row.created_at || row.updated_at;
-  const dateStr = dateVal instanceof Date
-    ? dateVal.toISOString().slice(0, 19).replace("T", " ")
-    : (dateVal ? String(dateVal).slice(0, 19).replace("T", " ") : null);
+  const dateStr = formatIstDateTime(dateVal);
 
   const actions = statusNum === 1
     ? ["approve", "reject", "view"]
@@ -984,8 +1005,8 @@ function formatDeposit(row) {
     status_label: statusLabel,
     Date: dateStr,
     date: dateStr,
-    created_at: dateVal,
-    updated_at: row.updated_at ?? null,
+    created_at: formatIstDateTime(row.created_at) ?? dateStr,
+    updated_at: formatIstDateTime(row.updated_at),
     rejectmsg: row.rejectmsg ?? null,
     "Reject Reason": row.rejectmsg ?? null,
     transaction_id: row.transaction_id ?? null,
@@ -1073,9 +1094,7 @@ function formatWithdrawal(row) {
   const msg = row.msg ? String(row.msg).trim() : (row.rejectmsg ? String(row.rejectmsg).trim() : (row.remark ? String(row.remark).trim() : ""));
 
   const dateVal = row.created_at || row.updated_at;
-  const dateStr = dateVal instanceof Date
-    ? dateVal.toISOString().slice(0, 19).replace("T", " ")
-    : (dateVal ? String(dateVal).slice(0, 19).replace("T", " ") : null);
+  const dateStr = formatIstDateTime(dateVal);
 
   const actions = statusNum === 1
     ? ["approve", "reject", "view"]
@@ -1116,8 +1135,8 @@ function formatWithdrawal(row) {
     rejectmsg: row.rejectmsg ?? null,
     Date: dateStr,
     date: dateStr,
-    created_at: dateVal,
-    updated_at: row.updated_at ?? null,
+    created_at: formatIstDateTime(row.created_at) ?? dateStr,
+    updated_at: formatIstDateTime(row.updated_at),
     order_id: row.order_id ?? null,
     Actions: actions,
     actions,
