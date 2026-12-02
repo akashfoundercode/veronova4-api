@@ -223,6 +223,9 @@ router.get(API_ROUTES.admin.withdrawalsApproved, authenticate, requireAdmin, con
 router.get(API_ROUTES.admin.withdrawalsReject, authenticate, requireAdmin, controller.getRejectWithdrawals);
 router.get(API_ROUTES.admin.withdrawals, authenticate, requireAdmin, controller.getWithdrawals);
 router.get(API_ROUTES.admin.withdrawalItem, authenticate, requireAdmin, controller.getWithdrawals);
+router.post(API_ROUTES.admin.withdrawalItem, authenticate, requireAdmin, controller.updateWithdrawalStatus);
+router.put(API_ROUTES.admin.withdrawalItem, authenticate, requireAdmin, controller.updateWithdrawalStatus);
+router.patch(API_ROUTES.admin.withdrawalItem, authenticate, requireAdmin, controller.updateWithdrawalStatus);
 router.post(API_ROUTES.admin.withdrawalStatus, authenticate, requireAdmin, controller.updateWithdrawalStatus);
 router.put(API_ROUTES.admin.withdrawalStatus, authenticate, requireAdmin, controller.updateWithdrawalStatus);
 router.patch(API_ROUTES.admin.withdrawalStatus, authenticate, requireAdmin, controller.updateWithdrawalStatus);
