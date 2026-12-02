@@ -848,22 +848,6 @@ class PaymentService {
     const rand = Math.floor(11111 + Math.random() * 88888);
     const orderid = `${dateStr}${rand}`;
 
-    // Demo account
-    if (Number(user.account_type) === 1) {
-      if (Number(user.winning_wallet ?? 0) < numAmount) {
-        return { status: 400, message: "Insufficient winning wallet balance." };
-      }
-      await pool.execute(
-        "UPDATE users SET winning_wallet = winning_wallet - ?, wallet = wallet - ? WHERE id = ?",
-        [numAmount, numAmount, user_id],
-      );
-      await pool.execute(
-        "INSERT INTO withdraw_histories (user_id, amount, account_id, type, order_id, status, typeimage, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 2, 'https://root.veronova.co.in/uploads/fastpay_image.png', NOW(), NOW())",
-        [user_id, numAmount, resolvedAccountId, String(type ?? 0), orderid],
-      );
-      return { status: 200, message: "Withdraw Successfully ..!" };
-    }
-
     // Check account added
     const [accounts] = await pool.execute("SELECT * FROM account_details WHERE user_id = ? LIMIT 1", [user_id]);
     if (!accounts.length) {
@@ -871,12 +855,14 @@ class PaymentService {
     }
 
     // Daily 3 withdrawals limit
-    const [counts] = await pool.execute(
-      "SELECT COUNT(*) as cnt FROM withdraw_histories WHERE user_id = ? AND DATE(created_at) = CURRENT_DATE",
-      [user_id],
-    );
-    if (counts[0]?.cnt >= 3) {
-      return { status: 400, message: "You can only withdraw 3 times in a day." };
+    if (Number(user.account_type) !== 1) {
+      const [counts] = await pool.execute(
+        "SELECT COUNT(*) as cnt FROM withdraw_histories WHERE user_id = ? AND DATE(created_at) = CURRENT_DATE",
+        [user_id],
+      );
+      if (counts[0]?.cnt >= 3) {
+        return { status: 400, message: "You can only withdraw 3 times in a day." };
+      }
     }
 
     const winningWallet = Number(user.winning_wallet ?? 0);
@@ -891,16 +877,36 @@ class PaymentService {
         "UPDATE users SET winning_wallet = winning_wallet - ?, wallet = wallet - ? WHERE id = ?",
         [numAmount, numAmount, user_id],
       );
-      await conn.execute(
-        `INSERT INTO withdraw_histories (user_id, amount, account_id, type, order_id, status, typeimage, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 1, 'https://root.veronova.co.in/uploads/fastpay_image.png', NOW(), NOW())`,
-        [user_id, numAmount, resolvedAccountId, String(type ?? 0), orderid],
-      );
+
+      const insertWithdrawal = async (explicitId = null) => {
+        const idCol = explicitId !== null ? "id, " : "";
+        const idVal = explicitId !== null ? "?, " : "";
+        const idParams = explicitId !== null ? [explicitId] : [];
+        return conn.execute(
+          `INSERT INTO withdraw_histories (${idCol}user_id, amount, account_id, type, order_id, status, typeimage, created_at, updated_at)
+           VALUES (${idVal}?, ?, ?, ?, ?, 1, 'https://root.veronova.co.in/uploads/fastpay_image.png', NOW(), NOW())`,
+          [...idParams, user_id, numAmount, resolvedAccountId, String(type ?? 0), orderid],
+        );
+      };
+
+      try {
+        await insertWithdrawal(null);
+      } catch (insertErr) {
+        const msg = String(insertErr?.message || "");
+        if (insertErr?.code === "ER_DUP_ENTRY" || (msg.includes("Duplicate entry") && msg.includes("PRIMARY"))) {
+          const [maxRows] = await conn.execute("SELECT COALESCE(MAX(id), 0) + 1 AS next_id FROM withdraw_histories");
+          const nextId = Number(maxRows[0]?.next_id || 1);
+          await insertWithdrawal(nextId);
+        } else {
+          throw insertErr;
+        }
+      }
+
       await conn.commit();
       return { status: 200, message: "Withdraw Request Successfully ..!" };
     } catch (e) {
       await conn.rollback();
-      return { status: 400, message: "Internal error..!" };
+      return { status: 400, message: e.message || "Internal error..!" };
     } finally {
       conn.release();
     }

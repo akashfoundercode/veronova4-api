@@ -5991,8 +5991,8 @@ class AdminService {
       } else if (isReject) {
         const rejectMsg = data.rejectmsg ? String(data.rejectmsg).trim() : (data.msg ? String(data.msg).trim() : (data.remark ? String(data.remark).trim() : "Rejected by admin"));
         await runner.execute(
-          "UPDATE users SET winning_wallet = winning_wallet + ? WHERE id = ?",
-          [Number(cur.amount), Number(cur.user_id)],
+          "UPDATE users SET winning_wallet = COALESCE(winning_wallet, 0) + ?, wallet = COALESCE(wallet, 0) + ? WHERE id = ?",
+          [Number(cur.amount), Number(cur.amount), Number(cur.user_id)],
         );
         await runner.execute(
           `UPDATE withdraw_histories SET status = 3, rejectmsg = ?, remark = ?, updated_at = CURRENT_TIMESTAMP WHERE ${updateWhere}`,
