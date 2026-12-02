@@ -236,6 +236,16 @@ test("MLM PublicApi - level_getuserbyrefid, commission_details, subordinate_user
 
   const routeRes3 = await testRoute("GET", "/api/subordinate_userlist");
   assert.equal(routeRes3.statusCode, 400);
+
+  // 6. Empty commission_details & subordinate_userlist return 200 with data: []
+  const emptyPool = { async execute() { return [[], []]; } };
+  const emptyDet = await agencyService.getCommissionDetails({ userid: 1, subtypeid: 23, date: "2026-12-02" }, emptyPool);
+  assert.equal(emptyDet.status, 200);
+  assert.deepEqual(emptyDet.data, []);
+
+  const emptySubs = await agencyService.getSubordinateUserList({ id: 1, type: 1 }, emptyPool);
+  assert.equal(emptySubs.status, 200);
+  assert.deepEqual(emptySubs.data, []);
 });
 
 

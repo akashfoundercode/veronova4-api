@@ -945,7 +945,7 @@ async function getCommissionDetails({ userid, subtypeid, date }, poolOverride = 
   );
   const rows = res?.[0] || [];
   if (rows.length === 0) {
-    return { status: 400, message: "Not found..!", data: [] };
+    return { status: 200, message: "commission_details", data: [] };
   }
 
   const data = rows.map((item) => ({
@@ -990,7 +990,7 @@ async function getSubordinateUserList({ id, type }, poolOverride = null) {
   const res = await runQuery(sql, [uid]);
   const list = res?.[0] || [];
   if (list.length === 0) {
-    return { status: 400, message: "Not found..!", data: [] };
+    return { status: 200, message: "Invitation rewards rule", data: [] };
   }
 
   return {
