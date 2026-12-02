@@ -212,6 +212,8 @@ router.get(API_ROUTES.admin.depositsReject, authenticate, requireAdmin, controll
 router.get(API_ROUTES.admin.deposits, authenticate, requireAdmin, controller.getDeposits);
 router.get(API_ROUTES.admin.depositItem, authenticate, requireAdmin, controller.getDeposits);
 router.post(API_ROUTES.admin.depositStatus, authenticate, requireAdmin, controller.updateDepositStatus);
+router.put(API_ROUTES.admin.depositStatus, authenticate, requireAdmin, controller.updateDepositStatus);
+router.patch(API_ROUTES.admin.depositStatus, authenticate, requireAdmin, controller.updateDepositStatus);
 router.post(API_ROUTES.admin.deposits, authenticate, requireAdmin, controller.updateDepositStatus);
 router.post("/admin/deposits/status", authenticate, requireAdmin, controller.updateDepositStatus);
 
@@ -222,8 +224,12 @@ router.get(API_ROUTES.admin.withdrawalsReject, authenticate, requireAdmin, contr
 router.get(API_ROUTES.admin.withdrawals, authenticate, requireAdmin, controller.getWithdrawals);
 router.get(API_ROUTES.admin.withdrawalItem, authenticate, requireAdmin, controller.getWithdrawals);
 router.post(API_ROUTES.admin.withdrawalStatus, authenticate, requireAdmin, controller.updateWithdrawalStatus);
+router.put(API_ROUTES.admin.withdrawalStatus, authenticate, requireAdmin, controller.updateWithdrawalStatus);
+router.patch(API_ROUTES.admin.withdrawalStatus, authenticate, requireAdmin, controller.updateWithdrawalStatus);
 router.post(API_ROUTES.admin.withdrawals, authenticate, requireAdmin, controller.updateWithdrawalStatus);
+router.put(API_ROUTES.admin.withdrawals, authenticate, requireAdmin, controller.updateWithdrawalStatus);
 router.post("/admin/withdrawals/status", authenticate, requireAdmin, controller.updateWithdrawalStatus);
+router.put("/admin/withdrawals/status", authenticate, requireAdmin, controller.updateWithdrawalStatus);
 
 // Support Setting Management (Unified GET for List & Single, POST for Add, Edit/Update & Delete)
 router.get(API_ROUTES.admin.supportSettings, authenticate.optional, controller.getSupportSettings);
