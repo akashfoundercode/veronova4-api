@@ -1004,7 +1004,7 @@ class PaymentService {
         `SELECT id, user_id, amount, account_id, type, order_id, typeimage, status, created_at
          FROM withdraw_histories
          WHERE ${conditions.join(" AND ")}
-         ORDER BY id DESC LIMIT 100`,
+         ORDER BY COALESCE(updated_at, created_at) DESC, id DESC LIMIT 100`,
         params,
       );
 

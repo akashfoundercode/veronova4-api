@@ -5873,7 +5873,7 @@ class AdminService {
        LEFT JOIN users u ON u.id = w.user_id
        LEFT JOIN account_details a ON a.id = w.account_id
        ${whereClause}
-       ORDER BY w.id DESC
+       ORDER BY COALESCE(w.updated_at, w.created_at) DESC, w.id DESC
        LIMIT ? OFFSET ?`,
       listParams,
     );
