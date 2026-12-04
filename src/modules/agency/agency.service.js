@@ -135,7 +135,7 @@ async function getPromotionData(userId) {
   }
 
   // Construct Invitation / Referral Link
-  const base = (config.agency?.inviteBaseUrl || "https://veronova.co.in/veronova4/register/").trim();
+  const base = (config.agency?.inviteBaseUrl || "https://wingo4all.site/register/").trim();
   const inviteBase = base.endsWith("/") ? base : `${base}/`;
   const inviteLink = `${inviteBase}${referralCode}`;
 

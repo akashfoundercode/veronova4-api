@@ -403,6 +403,10 @@ async function profile(req, res) {
   delete userData.otp_expire_at;
   delete userData.is_otp_verified;
 
+  const inviteBaseRaw = (config.agency?.inviteBaseUrl || "https://wingo4all.site/register/").trim();
+  const inviteBase = inviteBaseRaw.endsWith("/") ? inviteBaseRaw : `${inviteBaseRaw}/`;
+  const inviteLink = `${inviteBase}${user.referral_code || ""}`;
+
   return res.status(200).json({
     success: 200,
     status: 200,
@@ -423,8 +427,8 @@ async function profile(req, res) {
       u_id: user.u_id,
       login_token: user.login_token,
       referral_code: user.referral_code,
-      referral_code_url: `${(config.agency?.inviteBaseUrl || "https://veronova.co.in/register/").endsWith("/") ? (config.agency?.inviteBaseUrl || "https://veronova.co.in/register/") : `${config.agency?.inviteBaseUrl}/`}${user.referral_code || ""}`,
-      invite_link: `${(config.agency?.inviteBaseUrl || "https://veronova.co.in/register/").endsWith("/") ? (config.agency?.inviteBaseUrl || "https://veronova.co.in/register/") : `${config.agency?.inviteBaseUrl}/`}${user.referral_code || ""}`,
+      referral_code_url: inviteLink,
+      invite_link: inviteLink,
       illegal_count: user.illegal_count ?? 0,
       wallet,
       winning_wallet: winningWallet,
