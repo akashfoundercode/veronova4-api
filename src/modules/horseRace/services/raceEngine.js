@@ -16,6 +16,7 @@ class RaceEngine extends EventEmitter {
         this.currentHorses = [];
         this.activeTimer = null;
         this.isTransitioning = false;
+        this.statusPersistQueue = Promise.resolve();
         this.horseBetsMap = new Map(); // horseSerial -> { totalBetsAmount, totalBetsCount }
         this.totalPot = 0;
         this.scheduledWinners = new Map(); // gameSerial -> { horseSerial, horseId, horseName, reason }
@@ -220,6 +221,15 @@ class RaceEngine extends EventEmitter {
             this.countdownTimers.forEach((t) => clearTimeout(t));
             this.countdownTimers = [];
         }
+    }
+
+    persistRaceStatus(raceId, status, fields) {
+        this.statusPersistQueue = this.statusPersistQueue
+            .catch(() => {})
+            .then(() => RaceModel.updateStatus(raceId, status, fields))
+            .catch((error) => {
+                console.error(`[RaceEngine] Could not persist ${status} for race ${raceId}:`, error.message);
+            });
     }
 
     stop() {
@@ -827,51 +837,44 @@ class RaceEngine extends EventEmitter {
             switch (nextStatus) {
                 case RACE_STATUSES.BETTING_CLOSED:
                     updateFields.betting_close_at = now;
-                    await this.predetermineRaceWinner();
                     break;
                 case RACE_STATUSES.COUNTDOWN:
                     updateFields.countdown_at = now;
                     break;
                 case RACE_STATUSES.RUNNING:
                     updateFields.started_at = now;
-                    if (!this.predeterminedWinner) {
-                        await this.predetermineRaceWinner();
-                    }
                     break;
                 case RACE_STATUSES.FINISHING:
                     break;
                 case RACE_STATUSES.RESULT:
-                    await this.calculateAndPersistRaceResult();
+                    updateFields.result_at = now;
+                    this.currentRace = {
+                        ...this.currentRace,
+                        status: RACE_STATUSES.RESULT,
+                        ...updateFields,
+                    };
                     break;
                 case RACE_STATUSES.FINISHED:
                     updateFields.finished_at = now;
                     break;
             }
 
+            const raceId = this.currentRace.id;
+            this.currentRace = {
+                ...this.currentRace,
+                status: nextStatus,
+                ...updateFields,
+            };
             if (nextStatus !== RACE_STATUSES.RESULT) {
-                try {
-                    const updated = await RaceModel.updateStatus(this.currentRace.id, nextStatus, updateFields);
-                    if (updated) {
-                        this.currentRace = {
-                            ...this.currentRace,
-                            ...updated,
-                            status: nextStatus,
-                            ...updateFields,
-                        };
-                    } else {
-                        this.currentRace = {
-                            ...this.currentRace,
-                            status: nextStatus,
-                            ...updateFields,
-                        };
-                    }
-                } catch (_) {
-                    this.currentRace = {
-                        ...this.currentRace,
-                        status: nextStatus,
-                        ...updateFields,
-                    };
-                }
+                this.persistRaceStatus(raceId, nextStatus, updateFields);
+            }
+
+            if (nextStatus === RACE_STATUSES.RESULT) {
+                // Let the result event start its fixed display window immediately;
+                // database settlement must not block the next socket update.
+                this.calculateAndPersistRaceResult().catch((error) => {
+                    console.error('[RaceEngine] Result persistence failed:', error.message);
+                });
             }
 
             console.log(`[RaceEngine] 🔄 Race #${this.currentRace?.game_serial || 'ACTIVE'} ➔ [${nextStatus}]`);
@@ -938,13 +941,13 @@ class RaceEngine extends EventEmitter {
     handlePostTransition(status) {
         switch (status) {
             case RACE_STATUSES.BETTING_CLOSED:
+                this.predetermineRaceWinner();
                 this.runBettingClosedSequence();
                 break;
             case RACE_STATUSES.COUNTDOWN:
                 this.runCountdownSequence();
                 break;
             case RACE_STATUSES.RUNNING:
-                this.predetermineRaceWinner();
                 {
                     const startedAt = this.currentRace?.started_at ? new Date(this.currentRace.started_at).getTime() : Date.now();
                     this.scheduleTransition(RACE_STATUSES.FINISHING, Math.max(0, startedAt + raceConfig.RUNNING_MS - Date.now()));
@@ -954,7 +957,7 @@ class RaceEngine extends EventEmitter {
                 this.scheduleTransition(RACE_STATUSES.RESULT, raceConfig.FINISHING_MS);
                 break;
             case RACE_STATUSES.RESULT:
-                this.scheduleTransition(RACE_STATUSES.FINISHED, raceConfig.RESULT_MS);
+                // The result display timer starts when the result payload is emitted.
                 break;
             case RACE_STATUSES.FINISHED:
                 this.scheduleNextRaceCreation(raceConfig.NEXT_RACE_DELAY_MS);
@@ -1070,12 +1073,9 @@ class RaceEngine extends EventEmitter {
     async calculateAndPersistRaceResult() {
         if (!this.currentRace) return;
         const raceId = this.currentRace.id;
-        let horses = [];
-        try {
-            horses = await RaceModel.getRaceHorses(raceId);
-        } catch (_) { }
+        let horses = this.currentHorses || [];
         if (!horses || horses.length === 0) {
-            horses = this.currentHorses && this.currentHorses.length > 0 ? this.currentHorses : this.getDefaultHorses();
+            horses = this.getDefaultHorses();
         }
         if (!horses || horses.length === 0) return;
 
@@ -1083,24 +1083,6 @@ class RaceEngine extends EventEmitter {
         let forcedWinner = this.forcedCurrentWinner;
         if (!forcedWinner && this.currentRace.game_serial) {
             forcedWinner = this.scheduledWinners.get(this.currentRace.game_serial);
-        }
-
-        // 1. Check for Forced Admin Winner (Live or Pre-Scheduled)
-        if (!forcedWinner && this.currentRace.game_serial) {
-            try {
-                const [rows] = await pool.query(
-                    "SELECT horse_id, horse_serial, horse_name, reason FROM scheduled_race_winners WHERE game_serial = ? AND status = 'PENDING' LIMIT 1",
-                    [this.currentRace.game_serial]
-                );
-                if (rows.length > 0) {
-                    forcedWinner = {
-                        horseId: rows[0].horse_id,
-                        horseSerial: rows[0].horse_serial,
-                        horseName: rows[0].horse_name,
-                        reason: rows[0].reason,
-                    };
-                }
-            } catch (sErr) { }
         }
 
         // The live control override takes highest authority
@@ -1122,13 +1104,11 @@ class RaceEngine extends EventEmitter {
             };
 
             console.log(`[RaceEngine] 👑 ADMIN FORCED WINNER APPLIED: Horse #${winnerHorse.serial_number} (${winnerHorse.horse_name_snapshot}) for Race #${this.currentRace.game_serial}`);
-            // Mark DB scheduled record as APPLIED
-            try {
-                await pool.query(
-                    "UPDATE scheduled_race_winners SET status = 'APPLIED' WHERE game_serial = ?",
-                    [this.currentRace.game_serial]
-                );
-            } catch (uErr) { }
+            // Mark the DB scheduled record asynchronously; keep result emission immediate.
+            pool.query(
+                "UPDATE scheduled_race_winners SET status = 'APPLIED' WHERE game_serial = ?",
+                [this.currentRace.game_serial]
+            ).catch(() => {});
         }
 
         // 2. If NO forced winner -> Use Predetermined Winner (Calculated at start of RUNNING) or Smart Fallback
@@ -1142,7 +1122,9 @@ class RaceEngine extends EventEmitter {
         }
 
         if (!winnerHorse) {
-            winnerHorse = await this.calculateSmartWinner(horses, this.currentRace.id);
+            // Winner calculation normally finishes during the closed/countdown
+            // phases. If storage is slow, keep the result phase moving on time.
+            winnerHorse = horses[0];
             this.predeterminedWinner = winnerHorse;
         }
 
@@ -1185,29 +1167,60 @@ class RaceEngine extends EventEmitter {
         const winner = horseResults[0];
         const winnerHorseId = Number(winner.horse_id || winner.id || 1);
 
+        this.currentRace = {
+            ...this.currentRace,
+            status: RACE_STATUSES.RESULT,
+            winner_horse_id: winnerHorseId,
+            result_at: this.currentRace.result_at || new Date(),
+        };
+        const raceAtResult = { ...this.currentRace };
+        this.currentHorses = horseResults;
+        // Emit immediately so DB persistence and payout settlement do not freeze
+        // the result screen or the race lifecycle socket stream.
         try {
-            const resultData = await RaceModel.completeRace(this.currentRace.id, winnerHorseId, horseResults);
+            this.emit('race:result', {
+                race: raceAtResult,
+                winner,
+                horses: horseResults,
+            });
+        } finally {
+            this.scheduleTransition(RACE_STATUSES.FINISHED, raceConfig.RESULT_MS);
+        }
+
+        let completedRace = raceAtResult;
+        try {
+            const resultWrite = this.statusPersistQueue
+                .catch(() => {})
+                .then(() => RaceModel.completeRace(raceId, winnerHorseId, horseResults));
+            this.statusPersistQueue = resultWrite.then(
+                () => undefined,
+                (error) => {
+                    console.error(`[RaceEngine] Could not persist result for race ${raceId}:`, error.message);
+                }
+            );
+            const resultData = await resultWrite;
             if (resultData && resultData.race) {
-                this.currentRace = resultData.race;
-                this.currentHorses = resultData.horses || horseResults;
+                completedRace = resultData.race;
+                if (Number(this.currentRace?.id) === Number(raceId)) {
+                    this.currentRace = resultData.race;
+                    this.currentHorses = resultData.horses || horseResults;
+                }
             } else {
                 throw new Error('completeRace returned no data');
             }
         } catch (_) {
-            this.currentRace = {
-                ...this.currentRace,
-                status: RACE_STATUSES.RESULT,
-                winner_horse_id: winnerHorseId,
-                result_at: new Date(),
-            };
-            this.currentHorses = horseResults;
+            completedRace = raceAtResult;
+            if (Number(this.currentRace?.id) === Number(raceId)) {
+                this.currentRace = raceAtResult;
+                this.currentHorses = horseResults;
+            }
         }
 
         // Settle all pending bets for this race and credit winnings to wallets with Jackpot multiplier
-        const jackpotMultiplier = Number(this.currentRace.jackpot_multiplier || this.currentRace.jackpotMultiplier || 1);
+        const jackpotMultiplier = Number(completedRace.jackpot_multiplier || completedRace.jackpotMultiplier || 1);
         try {
             const BetService = require('./bet.service');
-            await BetService.settleRaceBets(this.currentRace.id, winnerHorseId, jackpotMultiplier);
+            await BetService.settleRaceBets(raceId, winnerHorseId, jackpotMultiplier);
         } catch (settleErr) {
             console.error('[RaceEngine] Error settling bets:', settleErr.message);
         }
@@ -1216,11 +1229,11 @@ class RaceEngine extends EventEmitter {
         try {
             const isJackpot = jackpotMultiplier > 1;
             const finishedRecord = {
-                race_id: Number(this.currentRace.id),
-                raceId: Number(this.currentRace.id),
-                game_serial: String(this.currentRace.game_serial),
-                gameSerial: String(this.currentRace.game_serial),
-                games_no: String(this.currentRace.game_serial),
+                race_id: Number(completedRace.id),
+                raceId: Number(completedRace.id),
+                game_serial: String(completedRace.game_serial),
+                gameSerial: String(completedRace.game_serial),
+                games_no: String(completedRace.game_serial),
                 status: 'FINISHED',
                 jackpot: isJackpot ? `${jackpotMultiplier}X` : 'N',
                 jackpot_multiplier: jackpotMultiplier,
@@ -1235,19 +1248,14 @@ class RaceEngine extends EventEmitter {
                 winnerHorseName: winner.horse_name_snapshot || `Horse #${winner.serial_number || 1}`,
                 displayWinner: `${winner.serial_number || 1} ${winner.horse_name_snapshot || `Horse #${winner.serial_number || 1}`}`,
                 finished_at: new Date().toISOString(),
-                created_at: this.currentRace.created_at || new Date().toISOString(),
+                created_at: completedRace.created_at || new Date().toISOString(),
             };
             if (!this.recentFinishedRaces) this.recentFinishedRaces = [];
-            this.recentFinishedRaces = this.recentFinishedRaces.filter(r => String(r.gameSerial) !== String(this.currentRace.game_serial));
+            this.recentFinishedRaces = this.recentFinishedRaces.filter(r => String(r.gameSerial) !== String(completedRace.game_serial));
             this.recentFinishedRaces.unshift(finishedRecord);
             if (this.recentFinishedRaces.length > 50) this.recentFinishedRaces.pop();
         } catch (_) { }
 
-        this.emit('race:result', {
-            race: this.currentRace,
-            winner,
-            horses: this.currentHorses,
-        });
     }
 
     /**

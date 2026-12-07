@@ -82,33 +82,45 @@
         }
 
         emitGameState(data, socket = null) {
-            const jackpotSource = data?.jackpot && typeof data.jackpot === 'object'
-                ? data.jackpot
-                : raceEngine.getJackpotControlState();
-            const controlState = raceEngine.getJackpotControlState();
-            const jackpot = {
-                enabled: Boolean(jackpotSource.enabled ?? jackpotSource.isJackpot ?? jackpotSource.is_jackpot),
-                mode: jackpotSource.mode || controlState.mode || 'OFF',
-                multiplier: Number(jackpotSource.multiplier ?? jackpotSource.jackpotMultiplier ?? 1),
-                isJackpot: Boolean(jackpotSource.isJackpot ?? jackpotSource.is_jackpot),
-                label: jackpotSource.multiplierLabel || jackpotSource.label || jackpotSource.jackpot || '1X',
-                multipliers: [...(jackpotSource.allowedMultipliers || controlState.allowedMultipliers || [2, 3, 4, 5])],
-                reason: jackpotSource.reason || null,
-                endsAt: jackpotSource.endsAt || null,
-                roundsRemaining: jackpotSource.roundsRemaining ?? null,
-            };
-            const payload = { ...data, jackpot };
-            // Keep one canonical jackpot field in every gameState message.
-            delete payload.jackpotMultiplier;
-            delete payload.jackpot_multiplier;
-            delete payload.multiplier;
-            delete payload.isJackpot;
-            delete payload.is_jackpot;
-            delete payload.targetMultiplier;
-            delete payload.multiplierLabel;
-            delete payload.label;
-            if (socket && typeof socket.emit === 'function') socket.emit('gameState', payload);
-            else this.emitToRaces('gameState', payload);
+            try {
+                const jackpotSource = data?.jackpot && typeof data.jackpot === 'object'
+                    ? data.jackpot
+                    : raceEngine.getJackpotControlState();
+                const controlState = raceEngine.getJackpotControlState();
+                const multipliers = jackpotSource.allowedMultipliers || controlState.allowedMultipliers || [2, 3, 4, 5];
+                const jackpot = {
+                    enabled: Boolean(jackpotSource.enabled ?? jackpotSource.isJackpot ?? jackpotSource.is_jackpot),
+                    mode: jackpotSource.mode || controlState.mode || 'OFF',
+                    multiplier: Number(jackpotSource.multiplier ?? jackpotSource.jackpotMultiplier ?? 1),
+                    isJackpot: Boolean(jackpotSource.isJackpot ?? jackpotSource.is_jackpot),
+                    label: jackpotSource.multiplierLabel || jackpotSource.label || jackpotSource.jackpot || '1X',
+                    multipliers: Array.isArray(multipliers) ? [...multipliers] : [2, 3, 4, 5],
+                    reason: jackpotSource.reason || null,
+                    endsAt: jackpotSource.endsAt || null,
+                    roundsRemaining: jackpotSource.roundsRemaining ?? null,
+                };
+                const payload = { ...data, jackpot };
+                // Keep one canonical jackpot field in every gameState message.
+                delete payload.jackpotMultiplier;
+                delete payload.jackpot_multiplier;
+                delete payload.multiplier;
+                delete payload.isJackpot;
+                delete payload.is_jackpot;
+                delete payload.targetMultiplier;
+                delete payload.multiplierLabel;
+                delete payload.label;
+                // `pool` already carries this exact object; serializing both
+                // copies makes the initial gameState unnecessarily large.
+                delete payload.betPool;
+                if (socket && typeof socket.emit === 'function') socket.emit('gameState', payload);
+                else this.emitToRaces('gameState', payload);
+            } catch (err) {
+                const now = Date.now();
+                if (!this.lastGameStateEmitErrorAt || now - this.lastGameStateEmitErrorAt >= 5000) {
+                    this.lastGameStateEmitErrorAt = now;
+                    console.error('[SocketService] gameState emit failed:', err.message);
+                }
+            }
         }
 
         /**
@@ -867,7 +879,11 @@
                 });
 
                 if (data.status === RACE_STATUSES.RUNNING) {
-                    this.startLiveRunningTrackSimulation(data);
+                    try {
+                        this.startLiveRunningTrackSimulation(data);
+                    } catch (err) {
+                        console.error('[SocketService] Could not start running gameState stream:', err.message);
+                    }
                 } else if (data.status === RACE_STATUSES.FINISHING || data.status === RACE_STATUSES.RESULT) {
                     this.stopLiveRunningTrackSimulation();
                 }
@@ -928,7 +944,7 @@
             if (horses.length === 0) return;
 
             const totalDistanceM = 1000;
-            const tickIntervalMs = 50; // 20 FPS; clients can interpolate between smaller authoritative steps
+            const tickIntervalMs = 100; // 10 FPS keeps the gameState stream responsive in polling clients.
             const parsedStartTime = new Date(raceState.startedAt || raceState.started_at || Date.now()).getTime();
             const startTime = Number.isFinite(parsedStartTime) ? parsedStartTime : Date.now();
             let tickCount = 0;
@@ -1245,7 +1261,6 @@
                     },
                     top3,
                     horses: simulatedHorses, // Fixed order 1 to 12 by serialNumber
-                    rankedHorses: rankedList, // Ranked 1st to 12th for leaderboard
                 };
 
                 this.emitGameState({
@@ -1258,11 +1273,24 @@
                 }
             };
 
-            // Instant Frame 0 emission at 0ms (zero lag)
-            emitTick();
+            // One bad frame must not kill the interval and stop gameState updates.
+            const emitTickSafely = () => {
+                try {
+                    emitTick();
+                } catch (err) {
+                    const now = Date.now();
+                    if (!this.lastRunningTrackErrorAt || now - this.lastRunningTrackErrorAt >= 5000) {
+                        this.lastRunningTrackErrorAt = now;
+                        console.error('[SocketService] Running gameState tick failed:', err.message);
+                    }
+                }
+            };
 
-            // 20 FPS stream to reduce visible stepping on clients.
-            this.runningTrackInterval = setInterval(emitTick, tickIntervalMs);
+            // Instant Frame 0 emission at 0ms (zero lag)
+            emitTickSafely();
+
+            // Keep a steady 10 FPS stream; clients can interpolate between frames.
+            this.runningTrackInterval = setInterval(emitTickSafely, tickIntervalMs);
         }
 
         stopLiveRunningTrackSimulation() {
