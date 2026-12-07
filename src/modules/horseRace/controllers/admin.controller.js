@@ -60,7 +60,7 @@ class AdminController {
 
     /**
      * POST /api/admin/race/extend-time
-     * Extend current running race time by extra seconds
+     * Runtime extension is disabled; all races use the same fixed duration.
      */
     static async extendRaceTime(req, res, next) {
         try {
@@ -68,7 +68,7 @@ class AdminController {
             const seconds = extraSeconds || extra_seconds || 5;
 
             const result = await raceEngine.extendRaceTime({ extraSeconds: seconds });
-            return res.status(200).json(result);
+            return res.status(result.success ? 200 : 400).json(result);
         } catch (error) {
             next(error);
         }

@@ -21,7 +21,6 @@ class RaceEngine extends EventEmitter {
         this.scheduledWinners = new Map(); // gameSerial -> { horseSerial, horseId, horseName, reason }
         this.forcedCurrentWinner = null; // { horseSerial, horseId, horseName, reason }
         this.predeterminedWinner = null; // Cached winner chosen at start of RUNNING phase for live track simulation
-        this.extraRunningMs = 0;
         this.scheduledJackpots = new Map(); // gameSerial -> { multiplier, reason }
         this.forcedCurrentJackpot = null; // { multiplier, reason }
         this.timeScheduledJackpots = []; // Array of { targetTimestamp, multiplier, reason }
@@ -326,7 +325,8 @@ class RaceEngine extends EventEmitter {
                 break;
             }
             case RACE_STATUSES.RUNNING: {
-                const finishAt = this.currentRace.finished_at ? new Date(this.currentRace.finished_at).getTime() : now + raceConfig.RUNNING_MS;
+                const startedAt = this.currentRace.started_at ? new Date(this.currentRace.started_at).getTime() : now;
+                const finishAt = startedAt + raceConfig.RUNNING_MS;
                 const remaining = Math.max(0, finishAt - now);
                 console.log(`[RaceEngine] ⏱️ Resumed 'RUNNING' for Race #${this.currentRace.game_serial}. Time remaining: ${(remaining / 1000).toFixed(1)}s`);
                 this.scheduleTransition(RACE_STATUSES.FINISHING, remaining);
@@ -737,7 +737,6 @@ class RaceEngine extends EventEmitter {
             // Check for pre-scheduled forced winner for this gameSerial
             this.forcedCurrentWinner = null;
             this.predeterminedWinner = null;
-            this.extraRunningMs = 0;
             this.horseBetsMap.clear();
             this.totalPot = 0;
 
@@ -876,7 +875,11 @@ class RaceEngine extends EventEmitter {
             }
 
             console.log(`[RaceEngine] 🔄 Race #${this.currentRace?.game_serial || 'ACTIVE'} ➔ [${nextStatus}]`);
-            this.emit('race:state_changed', this.getCurrentState());
+            // calculateAndPersistRaceResult emits the canonical result gameState;
+            // a following state_changed event would immediately overwrite it.
+            if (nextStatus !== RACE_STATUSES.RESULT) {
+                this.emit('race:state_changed', this.getCurrentState());
+            }
 
             this.handlePostTransition(nextStatus);
         } catch (error) {
@@ -942,7 +945,10 @@ class RaceEngine extends EventEmitter {
                 break;
             case RACE_STATUSES.RUNNING:
                 this.predetermineRaceWinner();
-                this.scheduleTransition(RACE_STATUSES.FINISHING, raceConfig.RUNNING_MS);
+                {
+                    const startedAt = this.currentRace?.started_at ? new Date(this.currentRace.started_at).getTime() : Date.now();
+                    this.scheduleTransition(RACE_STATUSES.FINISHING, Math.max(0, startedAt + raceConfig.RUNNING_MS - Date.now()));
+                }
                 break;
             case RACE_STATUSES.FINISHING:
                 this.scheduleTransition(RACE_STATUSES.RESULT, raceConfig.FINISHING_MS);
@@ -957,14 +963,14 @@ class RaceEngine extends EventEmitter {
     }
 
     /**
-     * Runs second-by-second Betting Open ticks so clients receive live timer heartbeat:
-     * 35s -> 34s -> ... -> 1s -> Transition to BETTING_CLOSED
+     * Betting-open ticks include the locked phase in their display countdown:
+     * 40s -> ... -> 6s, then locked ticks continue 5s -> ... -> 1s.
      */
     runBettingOpenSequence(durationMs = raceConfig.BETTING_OPEN_MS) {
         this.clearAllTimers();
         this.bettingOpenTimers = [];
 
-        const totalSec = Math.max(1, Math.round(durationMs / 1000));
+        const totalSec = Math.max(1, Math.ceil(durationMs / 1000));
 
         for (let i = 0; i < totalSec; i++) {
             const secRemaining = totalSec - i;
@@ -999,7 +1005,7 @@ class RaceEngine extends EventEmitter {
         this.clearAllTimers();
         this.bettingClosedTimers = [];
 
-        const totalSec = Math.max(1, Math.round(durationMs / 1000));
+        const totalSec = Math.max(1, Math.ceil(durationMs / 1000));
 
         for (let i = 0; i < totalSec; i++) {
             const secRemaining = totalSec - i;
@@ -1155,7 +1161,7 @@ class RaceEngine extends EventEmitter {
         const shuffledOthers = [...otherHorses].sort(() => Math.random() - 0.5);
 
         const orderedHorses = [winnerHorse, ...shuffledOthers];
-        const baseTime = ((raceConfig.RUNNING_MS + this.extraRunningMs) / 1000); // ~20s + extra
+        const baseTime = raceConfig.RUNNING_MS / 1000;
 
         const horseResults = orderedHorses.map((horse, index) => {
             const finishPosition = index + 1;
@@ -1577,42 +1583,13 @@ class RaceEngine extends EventEmitter {
         };
     }
 
-    /**
-     * Admin Extend Running Time: Adds seconds to active race
-     */
-    async extendRaceTime({ extraSeconds }) {
-        const sec = Math.max(1, parseInt(extraSeconds, 10) || 5);
-        const extraMs = sec * 1000;
-        this.extraRunningMs += extraMs;
-
+    /** Running duration is fixed so every round uses the same authoritative timer. */
+    async extendRaceTime() {
         const currentState = this.getCurrentState();
-        console.log(`[RaceEngine] ⏱️ Admin added +${sec}s to Race #${currentState.gameSerial}. Total extra time: ${this.extraRunningMs / 1000}s`);
-
-        try {
-            const { socketService } = require('./socket.service');
-            if (socketService.io) {
-                socketService.io.to('admin').emit('admin:race_control_updated', {
-                    type: 'TIME_EXTENDED',
-                    extraSeconds: sec,
-                    totalExtraSeconds: this.extraRunningMs / 1000,
-                    timeRemainingSec: currentState.timeRemainingSec + sec,
-                    timestamp: new Date().toISOString(),
-                });
-                socketService.emitGameState({
-                    ...currentState,
-                    eventType: 'time_extended',
-                    extraSeconds: sec,
-                    totalExtraSeconds: this.extraRunningMs / 1000,
-                    timeRemainingSec: currentState.timeRemainingSec + sec,
-                });
-            }
-        } catch (sErr) { }
-
         return {
-            success: true,
-            message: `Added +${sec} seconds to current race`,
-            extraSeconds: sec,
-            totalExtraSeconds: this.extraRunningMs / 1000,
+            success: false,
+            message: `Race running time is fixed at ${raceConfig.RUNNING_MS / 1000} seconds for every round.`,
+            runningTimeSec: raceConfig.RUNNING_MS / 1000,
             gameSerial: currentState.gameSerial,
         };
     }

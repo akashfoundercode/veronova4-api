@@ -839,13 +839,6 @@
                 });
             });
 
-            raceEngine.on('race:tick', (data) => {
-                this.emitGameState({
-                    ...data,
-                    eventType: 'tick',
-                });
-            });
-
             raceEngine.on('race:countdown_tick', (data) => {
                 this.emitGameState({
                     ...data,
@@ -929,9 +922,9 @@
             if (horses.length === 0) return;
 
             const totalDistanceM = 1000;
-            const totalDurationMs = (raceConfig.RUNNING_MS || 20000) + (raceEngine.extraRunningMs || 0);
             const tickIntervalMs = 50; // 20 FPS; clients can interpolate between smaller authoritative steps
-            const startTime = Date.now();
+            const parsedStartTime = new Date(raceState.startedAt || raceState.started_at || Date.now()).getTime();
+            const startTime = Number.isFinite(parsedStartTime) ? parsedStartTime : Date.now();
             let tickCount = 0;
             let activeTargetKey = null;
             let lastTrackTickAt = startTime;
@@ -995,7 +988,7 @@
                 const elapsedMs = Math.max(0, now - startTime);
                 const deltaSeconds = Math.max(0.001, Math.min(0.1, (now - lastTrackTickAt) / 1000));
                 lastTrackTickAt = now;
-                const currentTotalDuration = (raceConfig.RUNNING_MS || 20000) + (raceEngine.extraRunningMs || 0);
+                const currentTotalDuration = raceConfig.RUNNING_MS;
                 const progressRatio = Math.min(1, elapsedMs / currentTotalDuration);
                 const elapsedSec = Number((elapsedMs / 1000).toFixed(2));
                 const timeRemainingSec = Math.max(0, Number(((currentTotalDuration - elapsedMs) / 1000).toFixed(2)));
