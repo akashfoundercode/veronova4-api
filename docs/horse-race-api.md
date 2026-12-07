@@ -143,12 +143,14 @@ calls acknowledge a result when a callback is passed.
 race results, and jackpot state (including admin forced jackpot changes).
 Use its `eventType` field (`current_state`, `created`, `betting_open`,
 `betting_open_tick`, `tick`, `countdown_tick`, `betting_closed_tick`,
-`state_changed`, `time_extended`, `active_players`, `result`, or `jackpot`) to
+`state_changed`, `time_extended`, `active_players`, `running`, `result`, or `jackpot`) to
 identify the update. Jackpot information uses one `jackpot` object with
 `multiplier`, `label`, `isJackpot`, and `multipliers` fields. Track, pool, live
 bet, and forced-winner updates retain their dedicated events:
-`race:track_update`, `race:running_track`, `race:forced_winner`,
-`race:bet_pool_update`, and `bet:live`.
+`race:forced_winner`, `race:bet_pool_update`, and `bet:live`. The betting timer
+starts at 40 seconds, counts through 35 seconds of open betting and 5 seconds
+of locked betting, then the race running updates arrive as `eventType: running`
+on `gameState`.
 
 **Wallet:** `wallet:balance`, `wallet:update`, `wallet`, `balance:update`.
 

@@ -1247,9 +1247,10 @@
                     rankedHorses: rankedList, // Ranked 1st to 12th for leaderboard
                 };
 
-                // Broadcast on both standard channel events
-                this.emitToRaces('race:track_update', trackPayload);
-                this.emitToRaces('race:running_track', trackPayload);
+                this.emitGameState({
+                    ...trackPayload,
+                    eventType: 'running',
+                });
 
                 if (progressRatio >= 1) {
                     this.stopLiveRunningTrackSimulation();

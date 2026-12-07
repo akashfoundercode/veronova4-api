@@ -1,13 +1,13 @@
 // Centralized Global Race Engine Configuration
 module.exports = Object.freeze({
     // Lifecycle Phase Durations in Milliseconds
-    BETTING_OPEN_MS: Number(process.env.RACE_BETTING_OPEN_MS || 35000),      // 35s Betting Window
-    BETTING_CLOSED_MS: Number(process.env.RACE_BETTING_CLOSED_MS || 5000),   // 5s Bet Locked (Total 40s Betting)
+    BETTING_OPEN_MS: Number(process.env.RACE_BETTING_OPEN_MS || 35000),      // Betting accepts bets for 35s
+    BETTING_CLOSED_MS: Number(process.env.RACE_BETTING_CLOSED_MS || 5000),   // Then counts 5s locked (40s displayed total)
     COUNTDOWN_MS: Number(process.env.RACE_COUNTDOWN_MS || 3000),             // 3s Countdown (3, 2, 1 -> GO & Instant Start)
     RUNNING_MS: Number(process.env.RACE_RUNNING_MS || 20000),                // 20s Race Running
-    FINISHING_MS: Number(process.env.RACE_FINISHING_MS || 2000),             // 2s Finish Line Crossing
-    RESULT_MS: Number(process.env.RACE_RESULT_MS || 4000),                   // 4s Winner & Result Display
-    NEXT_RACE_DELAY_MS: Number(process.env.RACE_NEXT_DELAY_MS || 2000),      // 2s Delay before next race
+    FINISHING_MS: Number(process.env.RACE_FINISHING_MS || 0),                // Transition to result immediately after running
+    RESULT_MS: Number(process.env.RACE_RESULT_MS || 5000),                   // 5s Winner & Result Display
+    NEXT_RACE_DELAY_MS: Number(process.env.RACE_NEXT_DELAY_MS || 0),         // Start the next betting timer immediately
 
     // Race Setup
     HORSES_COUNT: Number(process.env.RACE_HORSES_COUNT || 12),

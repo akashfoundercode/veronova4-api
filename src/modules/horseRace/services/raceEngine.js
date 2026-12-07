@@ -972,15 +972,15 @@ class RaceEngine extends EventEmitter {
 
             const timer = setTimeout(() => {
                 if (this.currentRace && (this.currentRace.status === RACE_STATUSES.BETTING_OPEN || this.currentRace.status === RACE_STATUSES.WAITING)) {
-                    const state = this.getCurrentState();
-                    state.timeRemainingSec = secRemaining;
+                    const closedSec = Math.max(0, Math.round(raceConfig.BETTING_CLOSED_MS / 1000));
+                    const displayRemaining = secRemaining + closedSec;
                     const tickPayload = {
                         raceId: this.currentRace.id,
                         gameSerial: this.currentRace.game_serial,
                         stage: 'BETTING_OPEN',
-                        secondsRemaining: secRemaining,
-                        timeRemainingSec: secRemaining,
-                        message: `Betting Open. Time remaining: ${secRemaining}s`,
+                        secondsRemaining: displayRemaining,
+                        timeRemainingSec: displayRemaining,
+                        message: `Betting Open. Time remaining: ${displayRemaining}s`,
                     };
                     this.emit('race:betting_open_tick', tickPayload);
                     this.emit('race:tick', tickPayload);
@@ -1736,7 +1736,7 @@ class RaceEngine extends EventEmitter {
 
         if (status === RACE_STATUSES.BETTING_OPEN && this.currentRace.betting_close_at) {
             const closeTime = new Date(this.currentRace.betting_close_at).getTime();
-            timeRemainingSec = Math.max(0, Number(((closeTime - now) / 1000).toFixed(1)));
+            timeRemainingSec = Math.max(0, Number(((closeTime - now + raceConfig.BETTING_CLOSED_MS) / 1000).toFixed(1)));
             stageDescription = 'Betting is open. Place your bets.';
         } else if (status === RACE_STATUSES.BETTING_CLOSED && this.currentRace.countdown_at) {
             const countTime = new Date(this.currentRace.countdown_at).getTime();
