@@ -34,12 +34,13 @@ function bet(req, res, next) {
 }
 
 function betHistory(req, res, next) {
-  if (isChickenGame(req.body, req.query)) return chickenController.history(req, res, next);
-  if (usesTrx(req.body)) return trxController.betHistory(req, res, next);
-  if (Number(req.body?.game_id) === 13) return andarBaharController.betHistory(req, res, next);
-  if (Number(req.body?.game_id) === 15) return sevenUpDownController.betHistory(req, res, next);
-  if (Number(req.body?.game_id) === 16) return redBlackController.betHistory(req, res, next);
-  if (usesBatchGame(req.body)) return dragonTigerController.betHistory(req, res, next);
+  const payload = { ...(req.query || {}), ...(req.body || {}) };
+  if (isChickenGame(payload, req.query)) return chickenController.history(req, res, next);
+  if (usesTrx(payload)) return trxController.betHistory(req, res, next);
+  if (Number(payload.game_id) === 13) return andarBaharController.betHistory(req, res, next);
+  if (Number(payload.game_id) === 15) return sevenUpDownController.betHistory(req, res, next);
+  if (Number(payload.game_id) === 16) return redBlackController.betHistory(req, res, next);
+  if (usesBatchGame(payload)) return dragonTigerController.betHistory(req, res, next);
   return wingoController.betHistory(req, res, next);
 }
 

@@ -112,6 +112,14 @@ router.get("/commission_details", controller.commissionDetails);
 router.post("/commission_details", controller.commissionDetails);
 router.get("/subordinate_userlist", controller.subordinateUserList);
 router.post("/subordinate_userlist", controller.subordinateUserList);
+router.get("/subordinate_userlist/:id", controller.subordinateUserList);
+router.get("/subordinate-userlist", controller.subordinateUserList);
+router.get("/invitation_record", controller.subordinateUserList);
+router.post("/invitation_record", controller.subordinateUserList);
+router.get("/invitation_record/:id", controller.subordinateUserList);
+router.get("/invitation-record", controller.subordinateUserList);
+router.post("/invitation-record", controller.subordinateUserList);
+router.get("/invitation-record/:id", controller.subordinateUserList);
 router.get("/commission_distribution", controller.commissionDistribution);
 router.post("/commission_distribution", controller.commissionDistribution);
 

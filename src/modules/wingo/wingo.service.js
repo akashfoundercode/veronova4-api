@@ -867,12 +867,12 @@ class WingoService {
     const uid = Number(userid);
     const where = ["(bets.userid = ? OR bets.user_id = ?)"];
     const values = [uid, uid];
+    const hasSpecificGame =
+      game_id !== undefined && game_id !== null && game_id !== "" && Number(game_id) > 0;
 
-    if (game_id !== undefined && game_id !== null && game_id !== "" && Number(game_id) > 0) {
+    if (hasSpecificGame) {
       where.push("bets.game_id = ?");
       values.push(Number(game_id));
-    } else {
-      where.push("bets.game_id IN (1, 2, 3, 4)");
     }
     if (status !== undefined && status !== null && status !== "") {
       where.push("bets.status = ?");
@@ -887,7 +887,11 @@ class WingoService {
       values.push(to_date);
     }
     const whereSql = where.join(" AND ");
-    const [rows] = await this.poolProvider().execute(
+    const pool = this.poolProvider();
+    const numericLimit = Number(limit || 10000);
+    const numericOffset = Number(offset || 0);
+
+    const [rows] = await pool.execute(
       `SELECT DISTINCT bets.*, game_settings.name AS game_name,
               virtual_games.name AS virtual_game_name
        FROM bets
@@ -896,14 +900,95 @@ class WingoService {
          ON virtual_games.game_id = bets.game_id AND virtual_games.number = bets.number
        WHERE ${whereSql}
        ORDER BY bets.id DESC LIMIT ? OFFSET ?`,
-      [...values, Number(limit || 10000), Number(offset || 0)],
+      [...values, hasSpecificGame ? numericLimit : numericOffset + numericLimit, hasSpecificGame ? numericOffset : 0],
     );
-    const [counts] = await this.poolProvider().execute(
+    const [counts] = await pool.execute(
       `SELECT COUNT(*) AS total_bet FROM bets WHERE ${whereSql}`,
       values,
     );
+    let totalBets = Number(counts[0]?.total_bet || 0);
 
-    return { rows, totalBets: Number(counts[0]?.total_bet || 0) };
+    if (hasSpecificGame) {
+      return { rows, totalBets };
+    }
+
+    const extraQueries = [
+      {
+        gameName: "Aviator",
+        gameId: 5,
+        sql: "SELECT id, COALESCE(uid, user_id) AS userid, amount, win AS win_amount, status, game_sr_num AS games_no, COALESCE(stop_multiplier, multiplier) AS number, created_at FROM aviator_bet WHERE (uid = ? OR user_id = ?) ORDER BY id DESC LIMIT ?",
+        params: [uid, uid, numericOffset + numericLimit],
+      },
+      {
+        gameName: "Chicken Road",
+        gameId: 19,
+        sql: "SELECT id, user_id AS userid, amount, win_amount, status, COALESCE(game_id, 19) AS game_id, multiplier AS number, created_at FROM chicken_bets WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+        params: [uid, numericOffset + numericLimit],
+      },
+      {
+        gameName: "Mines",
+        gameId: 21,
+        sql: "SELECT id, userid, amount, win_amount, status, game_id, created_at FROM mine_bets WHERE userid = ? ORDER BY id DESC LIMIT ?",
+        params: [uid, numericOffset + numericLimit],
+      },
+      {
+        gameName: "Plinko",
+        gameId: 22,
+        sql: "SELECT id, userid, amount, win_amount, status, game_id, created_at FROM plinko_bets WHERE userid = ? ORDER BY id DESC LIMIT ?",
+        params: [uid, numericOffset + numericLimit],
+      },
+      {
+        gameName: "Keno",
+        gameId: 20,
+        sql: "SELECT id, userid, amount, win_amount, status, game_id, games_no, created_at FROM keno_bets WHERE userid = ? ORDER BY id DESC LIMIT ?",
+        params: [uid, numericOffset + numericLimit],
+      },
+      {
+        gameName: "Balloon",
+        gameId: 23,
+        sql: "SELECT id, uid AS userid, amount, win AS win_amount, status, game_id, game_sr_num AS games_no, number, created_at FROM balloon_bet WHERE uid = ? ORDER BY id DESC LIMIT ?",
+        params: [uid, numericOffset + numericLimit],
+      },
+    ];
+
+    const extraRows = [];
+    for (const q of extraQueries) {
+      try {
+        const [qRows] = await pool.execute(q.sql, q.params);
+        if (Array.isArray(qRows) && qRows.length > 0) {
+          for (const r of qRows) {
+            if (from_date && r.created_at && new Date(r.created_at) < new Date(from_date)) continue;
+            if (to_date && r.created_at && new Date(r.created_at) > new Date(to_date)) continue;
+            if (status !== undefined && status !== null && status !== "" && Number(r.status) !== Number(status)) continue;
+            extraRows.push({
+              ...r,
+              game_id: Number(r.game_id || q.gameId),
+              game_name: r.game_name || q.gameName,
+              virtual_game_name: r.virtual_game_name || q.gameName,
+            });
+          }
+        }
+      } catch {
+        // Optional game table may not exist in all environments
+      }
+    }
+
+    if (extraRows.length === 0) {
+      return { rows: rows.slice(numericOffset, numericOffset + numericLimit), totalBets };
+    }
+
+    const combined = [...rows, ...extraRows].sort((a, b) => {
+      const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
+      const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
+      if (tb !== ta) return tb - ta;
+      return Number(b.id || 0) - Number(a.id || 0);
+    });
+    totalBets += extraRows.length;
+
+    return {
+      rows: combined.slice(numericOffset, numericOffset + numericLimit),
+      totalBets,
+    };
   }
 
   async addAdminResult({ period_num, card_number, gameid }) {

@@ -464,6 +464,68 @@ async function giftAuraCallback(req, res) {
   return res.status(result.status === 202 ? 200 : result.status || 200).json(result);
 }
 
+// 25. VIP Level List (/api/vip_level)
+async function vipLevel(req, res) {
+  const rawUserId =
+    req.query?.userid ??
+    req.query?.user_id ??
+    req.body?.userid ??
+    req.body?.user_id ??
+    req.user?.id ??
+    null;
+  const userid = Number.parseInt(rawUserId, 10);
+  if (!Number.isInteger(userid) || userid <= 0) {
+    return res.status(400).json({ status: 400, message: "The userid field must be a number." });
+  }
+  const result = await service.getVipLevels(userid);
+  return res.status(result.status || 200).json(result);
+}
+
+// 26. VIP Level History (/api/vip_level_history)
+async function vipLevelHistory(req, res) {
+  const rawUserId =
+    req.query?.userid ??
+    req.query?.user_id ??
+    req.body?.userid ??
+    req.body?.user_id ??
+    req.user?.id ??
+    null;
+  const userid = Number.parseInt(rawUserId, 10);
+  if (!Number.isInteger(userid) || userid <= 0) {
+    return res.status(400).json({ status: 400, message: "The userid field is required." });
+  }
+  const result = await service.getVipLevelHistory({
+    userid,
+    limit: req.query?.limit ?? req.body?.limit,
+    offset: req.query?.offset ?? req.body?.offset,
+    createdAt: req.query?.created_at ?? req.body?.created_at,
+  });
+  return res.status(result.status || 200).json(result);
+}
+
+// 27. VIP Reward Claim (/api/add_money)
+async function receiveVipMoney(req, res) {
+  const rawUserId =
+    req.body?.userid ??
+    req.body?.user_id ??
+    req.query?.userid ??
+    req.user?.id ??
+    null;
+  const rawLevelId = req.body?.level_id ?? req.query?.level_id ?? null;
+  const userid = Number.parseInt(rawUserId, 10);
+  const levelId = Number.parseInt(rawLevelId, 10);
+  if (!Number.isInteger(userid) || userid <= 0 || !Number.isInteger(levelId) || levelId <= 0) {
+    return res.status(400).json({ status: 400, message: "The userid and level_id fields are required." });
+  }
+  const result = await service.receiveVipMoney({
+    userid,
+    levelId,
+    levelUpRewards: req.body?.level_up_rewards,
+    monthlyRewards: req.body?.monthly_rewards,
+  });
+  return res.status(result.status === 400 ? 200 : result.status || 200).json(result);
+}
+
 module.exports = {
   innersoulcares,
   checkInnersoulPayment,
@@ -494,4 +556,7 @@ module.exports = {
   giftAuraPayin,
   giftAuraStatus,
   giftAuraCallback,
+  vipLevel,
+  vipLevelHistory,
+  receiveVipMoney,
 };

@@ -305,7 +305,7 @@ async function getNewSubordinates({ userId, type }) {
 
   const rows = res?.[0] || [];
   if (rows.length === 0) {
-    return { status: 400, message: "data not fount", data: [] };
+    return { status: 200, message: "No Record Found", data: [] };
   }
 
   return { status: 200, message: "Successfully..!", data: rows };
@@ -968,9 +968,9 @@ async function getCommissionDetails({ userid, subtypeid, date }, poolOverride = 
  */
 async function getSubordinateUserList({ id, type }, poolOverride = null) {
   const uid = Number.parseInt(id, 10);
-  const filterType = Number.parseInt(type, 10);
-  if (!uid || Number.isNaN(uid) || !type) {
-    return { status: 400, message: "id and type are required.", data: [] };
+  const filterType = Number.parseInt(type, 10) || 3;
+  if (!uid || Number.isNaN(uid)) {
+    return { status: 400, message: "id is required.", data: [] };
   }
 
   const runQuery = async (sql, params = []) => {
@@ -980,17 +980,17 @@ async function getSubordinateUserList({ id, type }, poolOverride = null) {
 
   let sql;
   if (filterType === 1) {
-    sql = "SELECT u_id AS user_name, mobile, created_at AS datetime FROM users WHERE referral_user_id = ? AND DATE(created_at) = CURDATE()";
+    sql = "SELECT u_id AS user_name, mobile, created_at AS datetime FROM users WHERE referral_user_id = ? AND DATE(created_at) = CURDATE() ORDER BY id DESC";
   } else if (filterType === 2) {
-    sql = "SELECT u_id AS user_name, mobile, created_at AS datetime FROM users WHERE referral_user_id = ? AND DATE(created_at) = DATE_SUB(CURDATE(), INTERVAL 1 DAY)";
+    sql = "SELECT u_id AS user_name, mobile, created_at AS datetime FROM users WHERE referral_user_id = ? AND DATE(created_at) = DATE_SUB(CURDATE(), INTERVAL 1 DAY) ORDER BY id DESC";
   } else {
-    sql = "SELECT u_id AS user_name, mobile, created_at AS datetime FROM users WHERE referral_user_id = ? AND created_at BETWEEN DATE_SUB(CURDATE(), INTERVAL 1 MONTH) AND CURDATE()";
+    sql = "SELECT u_id AS user_name, mobile, created_at AS datetime FROM users WHERE referral_user_id = ? AND created_at BETWEEN DATE_SUB(CURDATE(), INTERVAL 1 MONTH) AND DATE_ADD(CURDATE(), INTERVAL 1 DAY) ORDER BY id DESC";
   }
 
   const res = await runQuery(sql, [uid]);
   const list = res?.[0] || [];
   if (list.length === 0) {
-    return { status: 200, message: "Invitation rewards rule", data: [] };
+    return { status: 200, message: "No Record Found", data: [] };
   }
 
   return {

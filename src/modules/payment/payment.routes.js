@@ -157,4 +157,19 @@ router.post("/giftaura/status", controller.giftAuraStatus);
 router.get("/giftaura/callback", controller.giftAuraCallback);
 router.post("/giftaura/callback", controller.giftAuraCallback);
 
+// 10. VIP Level, History & Reward Claim
+router.get("/vip_level", controller.vipLevel);
+router.post("/vip_level", controller.vipLevel);
+router.get("/vip-level", controller.vipLevel);
+router.get("/vip", controller.vipLevel);
+router.get("/vip_levels", controller.vipLevel);
+router.get("/vip-levels", controller.vipLevel);
+router.get("/vip_level_history", controller.vipLevelHistory);
+router.post("/vip_level_history", controller.vipLevelHistory);
+router.get("/vip-level-history", controller.vipLevelHistory);
+router.post("/add_money", controller.receiveVipMoney);
+router.post("/add-money", controller.receiveVipMoney);
+router.post("/receive_money", controller.receiveVipMoney);
+router.post("/receive-money", controller.receiveVipMoney);
+
 module.exports = router;

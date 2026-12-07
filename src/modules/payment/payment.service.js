@@ -1914,6 +1914,297 @@ class PaymentService {
       connection.release();
     }
   }
+
+  async ensureVipTables(pool) {
+    await pool.execute(`
+      CREATE TABLE IF NOT EXISTS vip_levels (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        name VARCHAR(28) NOT NULL,
+        betting_range VARCHAR(64) NOT NULL,
+        deposit_range VARCHAR(64) NOT NULL DEFAULT '0',
+        level_up_rewards INT(11) NOT NULL DEFAULT 0,
+        monthly_rewards INT(11) NOT NULL DEFAULT 0,
+        rebate_rate DOUBLE(10,2) NOT NULL DEFAULT 0.06,
+        safe_income FLOAT NOT NULL DEFAULT 0.20,
+        my_exprience INT(11) NOT NULL DEFAULT 0,
+        days_count INT(11) NOT NULL DEFAULT 30,
+        status TINYINT(4) NOT NULL DEFAULT 0,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      )
+    `);
+    await pool.execute(`
+      CREATE TABLE IF NOT EXISTS vip_levels_claim (
+        id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        userid BIGINT NOT NULL,
+        vip_levels_id INT NOT NULL,
+        status TINYINT(4) NOT NULL DEFAULT 0,
+        level_up_status TINYINT(4) NOT NULL DEFAULT 0,
+        monthly_rewards_status TINYINT(4) NOT NULL DEFAULT 0,
+        rebate_rate_status TINYINT(4) NOT NULL DEFAULT 0,
+        exp BIGINT NOT NULL DEFAULT 0,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_vip_claim_user (userid, vip_levels_id)
+      )
+    `);
+
+    const [countRows] = await pool.execute("SELECT COUNT(*) AS cnt FROM vip_levels");
+    const count = Number(countRows?.[0]?.cnt ?? 0);
+    if (count === 0) {
+      const defaults = [
+        ["VIP 1", "3000", "0", 60, 30, 0.05, 0.1],
+        ["VIP 2", "30000", "0", 180, 90, 0.05, 0.1],
+        ["VIP 3", "400000", "0", 690, 290, 0.1, 0.1],
+        ["VIP 4", "4000000", "0", 1890, 690, 0.15, 0.15],
+        ["VIP 5", "20000000", "0", 6900, 1690, 0.2, 0.2],
+        ["VIP 6", "80000000", "0", 16900, 6900, 0.25, 0.25],
+        ["VIP 7", "300000000", "0", 69000, 16900, 0.3, 0.3],
+        ["VIP 8", "1000000000", "0", 169000, 69000, 0.35, 0.35],
+        ["VIP 9", "5000000000", "0", 690000, 169000, 0.4, 0.4],
+        ["VIP 10", "9999999999", "0", 1690000, 690000, 0.5, 0.5],
+      ];
+      for (const row of defaults) {
+        await pool.execute(
+          `INSERT INTO vip_levels (name, betting_range, deposit_range, level_up_rewards, monthly_rewards, rebate_rate, safe_income, status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
+          row,
+        );
+      }
+    }
+  }
+
+  async getVipLevels(userid, customPool = null) {
+    const pool = customPool || getPool();
+    await this.ensureVipTables(pool);
+
+    const [userRows] = await pool.execute(
+      "SELECT created_at FROM users WHERE id = ? LIMIT 1",
+      [userid],
+    );
+    let daysCount = 0;
+    let myExperience = 0;
+    if (userRows[0]?.created_at) {
+      const createdAt = new Date(userRows[0].created_at);
+      if (!Number.isNaN(createdAt.getTime())) {
+        const now = new Date();
+        let years = now.getUTCFullYear() - createdAt.getUTCFullYear();
+        let months = now.getUTCMonth() - createdAt.getUTCMonth();
+        let days = now.getUTCDate() - createdAt.getUTCDate();
+        if (days < 0) {
+          months -= 1;
+          const prevMonthDays = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 0)).getUTCDate();
+          days += prevMonthDays;
+        }
+        if (months < 0) {
+          years -= 1;
+          months += 12;
+        }
+        myExperience = Math.max(0, years * 12 + months);
+        daysCount = Math.max(0, days);
+      }
+    }
+
+    const [betRows] = await pool.execute(
+      "SELECT COALESCE(SUM(amount), 0) AS total_bet FROM bets WHERE userid = ?",
+      [userid],
+    );
+    const betAmount = Number(betRows?.[0]?.total_bet ?? 0);
+
+    const [levels] = await pool.execute(
+      `SELECT v.*,
+              c.level_up_status,
+              c.monthly_rewards_status,
+              c.rebate_rate_status,
+              COALESCE(c.status, 0) AS claim_status
+       FROM vip_levels v
+       LEFT JOIN vip_levels_claim c
+         ON v.id = c.vip_levels_id AND c.userid = ?
+       ORDER BY v.id ASC
+       LIMIT 10`,
+      [userid],
+    );
+
+    if (!levels.length) {
+      return {
+        status: 400,
+        message: "Not found..!",
+        data: [],
+      };
+    }
+
+    let currentVip = null;
+    for (const item of levels) {
+      const betRange = Number(item.betting_range ?? 0);
+      if (betRange > 0 && betAmount >= betRange) {
+        currentVip = item;
+      }
+    }
+
+    const data = [];
+    for (const item of levels) {
+      const betRange = Number(item.betting_range ?? 0);
+      const totalPercentage = betRange > 0 ? (betAmount / betRange) * 100 : 0;
+      const percantage = totalPercentage.toFixed(2);
+
+      let claimStatus = item.claim_status ?? 0;
+      let levelUpStatus = item.level_up_status;
+
+      if (levelUpStatus == null && betRange > 0 && betAmount >= betRange) {
+        const [existing] = await pool.execute(
+          "SELECT id FROM vip_levels_claim WHERE userid = ? AND vip_levels_id = ? LIMIT 1",
+          [userid, item.id],
+        );
+        if (!existing.length) {
+          await pool.execute(
+            "INSERT INTO vip_levels_claim (userid, vip_levels_id, status, level_up_status) VALUES (?, ?, 1, 1)",
+            [userid, item.id],
+          );
+          claimStatus = 1;
+          levelUpStatus = 1;
+        }
+      }
+
+      const isUnlocked = betRange > 0 ? betAmount >= betRange : false;
+      const isCurrent = currentVip ? Number(item.id) === Number(currentVip.id) : false;
+
+      data.push({
+        id: Number(item.id),
+        name: item.name,
+        range_amount: item.betting_range != null ? String(item.betting_range) : "0",
+        level_up_rewards: Number(item.level_up_rewards ?? 0),
+        monthly_rewards: Number(item.monthly_rewards ?? 0),
+        rebate_rate: Number(item.rebate_rate ?? 0),
+        safe_income: Number(item.safe_income ?? 0),
+        status: String(claimStatus ?? 0),
+        level_up_status: levelUpStatus != null ? String(levelUpStatus) : "0",
+        monthly_rewards_status: item.monthly_rewards_status ?? 0,
+        rebate_rate_status: item.rebate_rate_status ?? 0,
+        bet_amount: betAmount,
+        percantage,
+        percentage: percantage,
+        is_unlocked: isUnlocked,
+        is_current: isCurrent,
+        created_at: item.created_at ? formatIstDateTime(item.created_at) : "Not Found",
+        updated_at: item.updated_at ? formatIstDateTime(item.updated_at) : null,
+      });
+    }
+
+    return {
+      status: 200,
+      message: "Vip Lavel List",
+      bet_amount: betAmount,
+      days_count: daysCount,
+      my_exprience: myExperience,
+      vip_level: currentVip ? Number(currentVip.id) : 0,
+      current_vip_level: currentVip ? Number(currentVip.id) : 0,
+      current_vip_name: currentVip ? currentVip.name : "VIP 0",
+      data,
+    };
+  }
+
+  async getVipLevelHistory({ userid, limit = 10000, offset = 0, createdAt = null }, customPool = null) {
+    const pool = customPool || getPool();
+    await this.ensureVipTables(pool);
+
+    const safeLimit = Math.max(1, Math.min(10000, Number.parseInt(limit, 10) || 10000));
+    const safeOffset = Math.max(0, Number.parseInt(offset, 10) || 0);
+
+    const params = [userid];
+    let whereSql = "WHERE userid = ?";
+    if (createdAt) {
+      whereSql += " AND created_at LIKE ?";
+      params.push(`${String(createdAt).trim()}%`);
+    }
+
+    const [rows] = await pool.execute(
+      `SELECT exp, created_at, vip_levels_id, level_up_status, monthly_rewards_status, status
+       FROM vip_levels_claim
+       ${whereSql}
+       ORDER BY id DESC
+       LIMIT ${safeLimit} OFFSET ${safeOffset}`,
+      params,
+    );
+
+    if (!rows.length) {
+      return {
+        status: 400,
+        message: "No Data found",
+        data: [],
+      };
+    }
+
+    return {
+      status: 200,
+      message: "Data found",
+      data: rows.map((row) => ({
+        ...row,
+        created_at: formatIstDateTime(row.created_at),
+      })),
+    };
+  }
+
+  async receiveVipMoney({ userid, levelId, levelUpRewards = 0, monthlyRewards = 0 }, customPool = null) {
+    const pool = customPool || getPool();
+    await this.ensureVipTables(pool);
+
+    const levelUpAmt = Number(levelUpRewards) || 0;
+    const monthlyAmt = Number(monthlyRewards) || 0;
+
+    const [existing] = await pool.execute(
+      "SELECT * FROM vip_levels_claim WHERE userid = ? AND vip_levels_id = ? LIMIT 1",
+      [userid, levelId],
+    );
+    const claim = existing[0];
+
+    if (levelUpAmt > 0 && claim && (Number(claim.level_up_status) === 0 || Number(claim.level_up_status) === 2)) {
+      return { status: 400, message: "Already claimed!" };
+    }
+    if (levelUpAmt <= 0 && claim && (Number(claim.monthly_rewards_status) === 0 || Number(claim.monthly_rewards_status) === 2)) {
+      return { status: 400, message: "Already claimed!" };
+    }
+
+    const amount = levelUpAmt > 0 ? levelUpAmt : monthlyAmt;
+    if (amount <= 0) {
+      return { status: 400, message: "No claimable reward amount provided." };
+    }
+
+    const subtypeId = levelUpAmt > 0 ? 27 : 28;
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      await connection.execute(
+        "INSERT INTO wallet_history (userid, amount, subtypeid, created_at, updated_at) VALUES (?, ?, ?, NOW(), NOW())",
+        [userid, amount, subtypeId],
+      );
+      await connection.execute(
+        "UPDATE users SET wallet = wallet + ?, recharge = recharge + ? WHERE id = ?",
+        [amount, amount, userid],
+      );
+      if (levelUpAmt > 0) {
+        await connection.execute(
+          "UPDATE vip_levels_claim SET level_up_status = 2 WHERE userid = ? AND vip_levels_id = ?",
+          [userid, levelId],
+        );
+      } else {
+        await connection.execute(
+          "UPDATE vip_levels_claim SET monthly_rewards_status = 2 WHERE userid = ? AND vip_levels_id = ?",
+          [userid, levelId],
+        );
+      }
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+
+    return {
+      status: 200,
+      message: "Added Successfully",
+    };
+  }
 }
 
 module.exports = { PaymentService };

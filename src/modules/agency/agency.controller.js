@@ -170,8 +170,8 @@ async function commissionDetails(req, res, next) {
 async function subordinateUserList(req, res, next) {
   try {
     const result = await agencyService.getSubordinateUserList({
-      id: req.query?.id ?? req.body?.id,
-      type: req.query?.type ?? req.body?.type,
+      id: extractUserId(req),
+      type: req.query?.type ?? req.body?.type ?? 3,
     });
     return res.status(result.status || 200).json(result);
   } catch (error) {
