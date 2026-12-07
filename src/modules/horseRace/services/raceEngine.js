@@ -1598,8 +1598,11 @@ class RaceEngine extends EventEmitter {
                     timeRemainingSec: currentState.timeRemainingSec + sec,
                     timestamp: new Date().toISOString(),
                 });
-                socketService.io.to('races').emit('race:time_extended', {
+                socketService.emitGameState({
+                    ...currentState,
+                    eventType: 'time_extended',
                     extraSeconds: sec,
+                    totalExtraSeconds: this.extraRunningMs / 1000,
                     timeRemainingSec: currentState.timeRemainingSec + sec,
                 });
             }
@@ -2293,8 +2296,7 @@ class RaceEngine extends EventEmitter {
                 if (isCurrentActive) {
                     socketService.emitToRaces('race:jackpot', payload);
                     socketService.emitToRaces('jackpot:update', payload);
-                    socketService.emitToRaces('race:state_change', this.getCurrentState());
-                    socketService.emitToRaces('race:state_changed', this.getCurrentState());
+                    socketService.emitGameState({ ...this.getCurrentState(), eventType: 'state_changed' });
                 }
             }
         } catch (sErr) { }
@@ -2323,7 +2325,7 @@ class RaceEngine extends EventEmitter {
             socketService.emitToAdmin('admin:jackpot_updated', payload);
             socketService.emitToRaces('race:jackpot', payload);
             socketService.emitToRaces('jackpot:update', payload);
-            socketService.emitToRaces('race:state_changed', this.getCurrentState());
+            socketService.emitGameState({ ...this.getCurrentState(), eventType: 'state_changed' });
         } catch (err) { /* Socket broadcast is best effort. */ }
     }
 
@@ -2492,8 +2494,7 @@ class RaceEngine extends EventEmitter {
                 socketService.emitToAdmin('admin:jackpot_updated', payload);
                 socketService.emitToRaces('race:jackpot', payload);
                 socketService.emitToRaces('jackpot:update', payload);
-                socketService.emitToRaces('race:state_change', this.getCurrentState());
-                socketService.emitToRaces('race:state_changed', this.getCurrentState());
+                socketService.emitGameState({ ...this.getCurrentState(), eventType: 'state_changed' });
             }
         } catch (sErr) { }
 

@@ -139,12 +139,14 @@ calls acknowledge a result when a callback is passed.
 
 ### Server-to-client events
 
-**Race lifecycle and betting:** `race:current_state`, `race:created`,
-`race:betting_open`, `race:state_changed`, `race:state_change`,
-`race:betting_closed_tick`, `race:betting_closed`, `race:countdown_tick`,
-`race:track_update`, `race:running_track`, `race:result`, `race:jackpot`,
-`race:forced_winner`, `race:time_extended`, `race:bet_pool_update`,
-`active_players:update`, `bet:live`.
+**Race state:** `gameState` carries the current snapshot and lifecycle updates.
+Use its `eventType` field (`current_state`, `created`, `betting_open`,
+`betting_open_tick`, `tick`, `countdown_tick`, `betting_closed_tick`,
+`state_changed`, `time_extended`, or `active_players`) to identify the update.
+Track, result, jackpot, pool, and live
+bet updates retain their dedicated events: `race:track_update`,
+`race:running_track`, `race:result`, `race:jackpot`, `race:forced_winner`,
+`race:bet_pool_update`, and `bet:live`.
 
 **Wallet:** `wallet:balance`, `wallet:update`, `wallet`, `balance:update`.
 

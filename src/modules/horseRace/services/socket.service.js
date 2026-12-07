@@ -76,6 +76,10 @@
             }
         }
 
+        emitGameState(data) {
+            this.emitToRaces('gameState', data);
+        }
+
         /**
          * Broadcast to all connected admin clients on root, /horse-race, and all alias namespaces
          */
@@ -192,11 +196,11 @@
 
             // Immediately send current live race state and snapshot to newly connected client
             const currentState = raceEngine.getCurrentState();
-            socket.emit('race:current_state', currentState);
-            socket.emit('race:state', currentState);
-            socket.emit('race:state_changed', currentState);
-            socket.emit('current_state', currentState);
-            socket.emit('game_state', currentState);
+            socket.emit('gameState', {
+                ...currentState,
+                eventType: 'current_state',
+                activePlayers: this.getActivePlayersCount(),
+            });
             const livePool = raceEngine.getHorseBetsPool();
             const jackpotControl = raceEngine.getJackpotControlState();
             socket.emit('jackpot:update', jackpotControl);
@@ -234,26 +238,18 @@
                     pool: currentPool,
                 };
                 if (typeof callback === 'function') callback(state);
-                socket.emit('race:current_state', state);
-                socket.emit('race:state', state);
-                socket.emit('current_state', state);
-                socket.emit('game_state', state);
+                socket.emit('gameState', {
+                    ...state,
+                    eventType: 'current_state',
+                    activePlayers: this.getActivePlayersCount(),
+                });
                 socket.emit('race:bet_pool_update', currentPool);
                 socket.emit('bet:pool_update', currentPool);
                 socket.emit('pool:update', currentPool);
                 socket.emit('race:pool', currentPool);
                 socket.emit('bet:live', livePayload);
             };
-            socket.on('race:current_state', handleGetCurrentState);
-            socket.on('race:get_current_state', handleGetCurrentState);
-            socket.on('get:current_state', handleGetCurrentState);
-            socket.on('race:state', handleGetCurrentState);
-            socket.on('race:get_state', handleGetCurrentState);
-            socket.on('get_state', handleGetCurrentState);
-            socket.on('current_state', handleGetCurrentState);
-            socket.on('state', handleGetCurrentState);
-            socket.on('game_state', handleGetCurrentState);
-            socket.on('get:game_state', handleGetCurrentState);
+            socket.on('gameState', handleGetCurrentState);
 
             const handleJoinAdmin = () => {
                 isAdminSocket = true;
@@ -774,7 +770,9 @@
 
         broadcastActivePlayers() {
             const count = this.getActivePlayersCount();
-            this.emitToRaces('active_players:update', {
+            this.emitGameState({
+                ...raceEngine.getCurrentState(),
+                eventType: 'active_players',
                 activePlayers: count,
                 timestamp: new Date().toISOString(),
             });
@@ -785,11 +783,11 @@
          */
         bindRaceEngineEvents() {
             raceEngine.on('race:created', (data) => {
-                this.emitToRaces('race:created', data);
-                this.emitToRaces('race:current_state', data);
-                this.emitToRaces('race:state_changed', data);
-                this.emitToRaces('race:state_change', data);
-                this.emitToRaces('race:round_start', data);
+                this.emitGameState({
+                    ...data,
+                    eventType: 'created',
+                    activePlayers: this.getActivePlayersCount(),
+                });
                 const pool = raceEngine.getHorseBetsPool();
                 this.emitToRaces('race:bet_pool_update', pool);
                 this.emitToRaces('bet:pool_update', pool);
@@ -811,39 +809,48 @@
             });
 
             raceEngine.on('race:betting_open', (data) => {
-                this.emitToRaces('race:betting_open', data);
-                this.emitToRaces('race:current_state', data);
-                this.emitToRaces('race:state_changed', data);
-                this.emitToRaces('race:state_change', data);
+                this.emitGameState({
+                    ...data,
+                    eventType: 'betting_open',
+                    activePlayers: this.getActivePlayersCount(),
+                });
                 this.broadcastAdminMetrics();
             });
 
             raceEngine.on('race:betting_open_tick', (data) => {
-                this.emitToRaces('race:betting_open_tick', data);
-                this.emitToRaces('race:tick', data);
-                this.emitToRaces('race:timer', data);
-                this.emitToRaces('race:countdown', data);
-                this.emitToRaces('timer', data);
+                this.emitGameState({
+                    ...data,
+                    eventType: 'betting_open_tick',
+                });
             });
 
             raceEngine.on('race:tick', (data) => {
-                this.emitToRaces('race:tick', data);
-                this.emitToRaces('race:timer', data);
+                this.emitGameState({
+                    ...data,
+                    eventType: 'tick',
+                });
             });
 
             raceEngine.on('race:countdown_tick', (data) => {
-                this.emitToRaces('race:countdown_tick', data);
+                this.emitGameState({
+                    ...data,
+                    eventType: 'countdown_tick',
+                });
             });
 
             raceEngine.on('race:betting_closed_tick', (data) => {
-                this.emitToRaces('race:betting_closed_tick', data);
-                this.emitToRaces('race:betting_closed_tic', data); // Client event with 'tic'
-                this.emitToRaces('race:betting_closed', data);
+                this.emitGameState({
+                    ...data,
+                    eventType: 'betting_closed_tick',
+                });
             });
 
             raceEngine.on('race:state_changed', (data) => {
-                this.emitToRaces('race:state_changed', data);
-                this.emitToRaces('race:state_change', data);
+                this.emitGameState({
+                    ...data,
+                    eventType: 'state_changed',
+                    activePlayers: this.getActivePlayersCount(),
+                });
 
                 if (data.status === RACE_STATUSES.RUNNING) {
                     this.startLiveRunningTrackSimulation(data);
