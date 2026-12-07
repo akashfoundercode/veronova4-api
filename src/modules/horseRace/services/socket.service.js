@@ -29,6 +29,11 @@
             if (this.io) return this.io;
             this.rootIo = io;
             this.io = io.of(API_ROUTES.horseRace.socketNamespace);
+            if (io.engine && typeof io.engine.on === 'function') {
+                io.engine.on('connection_error', (err) => {
+                    console.warn(`[SocketService] Engine.IO connection error (${err.code}): ${err.message}`);
+                });
+            }
 
             this.namespaceAliases = [];
             const isRunningTests = Boolean(process.env.NODE_TEST_CONTEXT || process.argv.some((a) => typeof a === 'string' && a.includes('test')));
@@ -71,7 +76,7 @@
                 if (t && !seen.has(t)) {
                     seen.add(t);
                     if (typeof t.to === 'function') t.to('races').emit(event, data);
-                    if (typeof t.emit === 'function') t.emit(event, data);
+                    else if (typeof t.emit === 'function') t.emit(event, data);
                 }
             }
         }
@@ -116,7 +121,7 @@
                 if (t && !seen.has(t)) {
                     seen.add(t);
                     if (typeof t.to === 'function') t.to('admin').emit(event, data);
-                    if (typeof t.emit === 'function') t.emit(event, data);
+                    else if (typeof t.emit === 'function') t.emit(event, data);
                 }
             }
         }
@@ -757,7 +762,8 @@
             });
 
             // Disconnect cleanup
-            socket.on('disconnect', () => {
+            socket.on('disconnect', (reason) => {
+                console.warn(`[SocketService] Client ${socket.id} disconnected from ${socket.nsp?.name || 'socket'}: ${reason}`);
                 this.connectedClients.delete(socket.id);
                 this.authenticatedUsers.delete(socket.id);
                 this.broadcastActivePlayers();
