@@ -139,13 +139,15 @@ calls acknowledge a result when a callback is passed.
 
 ### Server-to-client events
 
-**Race state:** `gameState` carries the current snapshot and lifecycle updates.
+**Race state:** `gameState` carries the current snapshot, lifecycle updates,
+race results, and jackpot state (including admin forced jackpot changes).
 Use its `eventType` field (`current_state`, `created`, `betting_open`,
 `betting_open_tick`, `tick`, `countdown_tick`, `betting_closed_tick`,
-`state_changed`, `time_extended`, or `active_players`) to identify the update.
-Track, result, jackpot, pool, and live
-bet updates retain their dedicated events: `race:track_update`,
-`race:running_track`, `race:result`, `race:jackpot`, `race:forced_winner`,
+`state_changed`, `time_extended`, `active_players`, `result`, or `jackpot`) to
+identify the update. Jackpot information uses one `jackpot` object with
+`multiplier`, `label`, `isJackpot`, and `multipliers` fields. Track, pool, live
+bet, and forced-winner updates retain their dedicated events:
+`race:track_update`, `race:running_track`, `race:forced_winner`,
 `race:bet_pool_update`, and `bet:live`.
 
 **Wallet:** `wallet:balance`, `wallet:update`, `wallet`, `balance:update`.

@@ -76,8 +76,34 @@
             }
         }
 
-        emitGameState(data) {
-            this.emitToRaces('gameState', data);
+        emitGameState(data, socket = null) {
+            const jackpotSource = data?.jackpot && typeof data.jackpot === 'object'
+                ? data.jackpot
+                : raceEngine.getJackpotControlState();
+            const controlState = raceEngine.getJackpotControlState();
+            const jackpot = {
+                enabled: Boolean(jackpotSource.enabled ?? jackpotSource.isJackpot ?? jackpotSource.is_jackpot),
+                mode: jackpotSource.mode || controlState.mode || 'OFF',
+                multiplier: Number(jackpotSource.multiplier ?? jackpotSource.jackpotMultiplier ?? 1),
+                isJackpot: Boolean(jackpotSource.isJackpot ?? jackpotSource.is_jackpot),
+                label: jackpotSource.multiplierLabel || jackpotSource.label || jackpotSource.jackpot || '1X',
+                multipliers: [...(jackpotSource.allowedMultipliers || controlState.allowedMultipliers || [2, 3, 4, 5])],
+                reason: jackpotSource.reason || null,
+                endsAt: jackpotSource.endsAt || null,
+                roundsRemaining: jackpotSource.roundsRemaining ?? null,
+            };
+            const payload = { ...data, jackpot };
+            // Keep one canonical jackpot field in every gameState message.
+            delete payload.jackpotMultiplier;
+            delete payload.jackpot_multiplier;
+            delete payload.multiplier;
+            delete payload.isJackpot;
+            delete payload.is_jackpot;
+            delete payload.targetMultiplier;
+            delete payload.multiplierLabel;
+            delete payload.label;
+            if (socket && typeof socket.emit === 'function') socket.emit('gameState', payload);
+            else this.emitToRaces('gameState', payload);
         }
 
         /**
@@ -196,15 +222,9 @@
 
             // Immediately send current live race state and snapshot to newly connected client
             const currentState = raceEngine.getCurrentState();
-            socket.emit('gameState', {
-                ...currentState,
-                eventType: 'current_state',
-                activePlayers: this.getActivePlayersCount(),
-            });
             const livePool = raceEngine.getHorseBetsPool();
             const jackpotControl = raceEngine.getJackpotControlState();
-            socket.emit('jackpot:update', jackpotControl);
-            socket.emit('race:jackpot', jackpotControl);
+            this.emitGameState({ ...currentState, eventType: 'current_state', jackpot: jackpotControl }, socket);
             socket.emit('race:bet_pool_update', livePool);
             socket.emit('bet:pool_update', livePool);
             socket.emit('pool:update', livePool);
@@ -238,11 +258,11 @@
                     pool: currentPool,
                 };
                 if (typeof callback === 'function') callback(state);
-                socket.emit('gameState', {
+                this.emitGameState({
                     ...state,
                     eventType: 'current_state',
                     activePlayers: this.getActivePlayersCount(),
-                });
+                }, socket);
                 socket.emit('race:bet_pool_update', currentPool);
                 socket.emit('bet:pool_update', currentPool);
                 socket.emit('pool:update', currentPool);
@@ -299,8 +319,6 @@
                     });
                     if (typeof callback === 'function') callback(result);
                     else socket.emit('admin:jackpot_control_result', result);
-                    this.emitToRaces('jackpot:update', result);
-                    this.emitToRaces('race:jackpot', result);
                 } catch (err) {
                     const result = { success: false, message: err.message };
                     if (typeof callback === 'function') callback(result);
@@ -698,8 +716,6 @@
                     });
                     if (typeof callback === 'function') callback(result);
                     socket.emit('admin:jackpot_control_result', result);
-                    this.emitToRaces('jackpot:update', result);
-                    this.emitToRaces('race:jackpot', result);
                 } catch (err) {
                     if (typeof callback === 'function') callback({ success: false, error: err.message });
                 }
@@ -714,8 +730,7 @@
                 try {
                     const result = await raceEngine.configureContinuousJackpot({ enabled: false, mode: 'OFF' });
                     if (typeof callback === 'function') callback(result);
-                    this.emitToRaces('jackpot:update', result);
-                    this.emitToRaces('race:jackpot', result);
+                    this.emitGameState({ ...raceEngine.getCurrentState(), eventType: 'jackpot', jackpot: result });
                 } catch (err) {
                     if (typeof callback === 'function') callback({ success: false, error: err.message });
                 }
@@ -725,7 +740,7 @@
                 try {
                     const result = raceEngine.updateJackpotConfig(data || {});
                     if (typeof callback === 'function') callback(result);
-                    this.emitToRaces('jackpot:update', result);
+                    this.emitGameState({ ...raceEngine.getCurrentState(), eventType: 'jackpot', jackpot: result });
                 } catch (err) {
                     if (typeof callback === 'function') callback({ success: false, error: err.message });
                 }
@@ -735,7 +750,7 @@
                 try {
                     const result = raceEngine.updateJackpotConfig(data || {});
                     if (typeof callback === 'function') callback(result);
-                    this.emitToRaces('jackpot:update', result);
+                    this.emitGameState({ ...raceEngine.getCurrentState(), eventType: 'jackpot', jackpot: result });
                 } catch (err) {
                     if (typeof callback === 'function') callback({ success: false, error: err.message });
                 }
@@ -863,13 +878,40 @@
 
             raceEngine.on('race:result', (data) => {
                 this.stopLiveRunningTrackSimulation();
-                this.emitToRaces('race:result', data);
+                const race = data?.race || {};
+                const winner = data?.winner || {};
+                this.emitGameState({
+                    eventType: 'result',
+                    gameSerial: String(race.game_serial ?? race.gameSerial ?? ''),
+                    status: race.status || RACE_STATUSES.RESULT,
+                    result: {
+                        raceId: Number(race.id ?? race.race_id ?? race.raceId) || null,
+                        gameSerial: String(race.game_serial ?? race.gameSerial ?? ''),
+                        winner: {
+                            id: Number(winner.horse_id ?? winner.id) || null,
+                            serialNumber: Number(winner.serial_number ?? winner.serialNumber) || null,
+                            name: winner.horse_name_snapshot || winner.name || null,
+                        },
+                        horses: data?.horses || [],
+                    },
+                    jackpot: {
+                        ...raceEngine.getJackpotControlState(),
+                        multiplier: Number(race.jackpot_multiplier ?? race.jackpotMultiplier ?? 1),
+                        isJackpot: Number(race.jackpot_multiplier ?? race.jackpotMultiplier ?? 1) > 1,
+                        multiplierLabel: Number(race.jackpot_multiplier ?? race.jackpotMultiplier ?? 1) > 1
+                            ? `${Number(race.jackpot_multiplier ?? race.jackpotMultiplier)}X`
+                            : '1X',
+                    },
+                });
                 this.broadcastAdminMetrics();
             });
 
             raceEngine.on('race:jackpot', (data) => {
-                this.emitToRaces('race:jackpot', data);
-                this.emitToRaces('jackpot:update', data);
+                this.emitGameState({
+                    ...raceEngine.getCurrentState(),
+                    eventType: 'jackpot',
+                    jackpot: data,
+                });
                 this.emitToAdmin('admin:jackpot_updated', data);
             });
         }

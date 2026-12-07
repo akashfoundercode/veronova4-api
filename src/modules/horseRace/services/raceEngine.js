@@ -2294,9 +2294,7 @@ class RaceEngine extends EventEmitter {
 
                 socketService.emitToAdmin('admin:jackpot_updated', payload);
                 if (isCurrentActive) {
-                    socketService.emitToRaces('race:jackpot', payload);
-                    socketService.emitToRaces('jackpot:update', payload);
-                    socketService.emitGameState({ ...this.getCurrentState(), eventType: 'state_changed' });
+                    socketService.emitGameState({ ...this.getCurrentState(), eventType: 'jackpot', jackpot: payload });
                 }
             }
         } catch (sErr) { }
@@ -2323,9 +2321,7 @@ class RaceEngine extends EventEmitter {
                 timestamp: new Date().toISOString(),
             };
             socketService.emitToAdmin('admin:jackpot_updated', payload);
-            socketService.emitToRaces('race:jackpot', payload);
-            socketService.emitToRaces('jackpot:update', payload);
-            socketService.emitGameState({ ...this.getCurrentState(), eventType: 'state_changed' });
+            socketService.emitGameState({ ...this.getCurrentState(), eventType: 'jackpot', jackpot: payload });
         } catch (err) { /* Socket broadcast is best effort. */ }
     }
 
@@ -2492,9 +2488,7 @@ class RaceEngine extends EventEmitter {
                     timestamp: new Date().toISOString(),
                 };
                 socketService.emitToAdmin('admin:jackpot_updated', payload);
-                socketService.emitToRaces('race:jackpot', payload);
-                socketService.emitToRaces('jackpot:update', payload);
-                socketService.emitGameState({ ...this.getCurrentState(), eventType: 'state_changed' });
+                socketService.emitGameState({ ...this.getCurrentState(), eventType: 'jackpot', jackpot: payload });
             }
         } catch (sErr) { }
 
