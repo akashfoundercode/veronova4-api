@@ -125,6 +125,7 @@ function formatPlayer(row) {
     id: row.id,
     username: row.username,
     u_id: row.u_id,
+    uid: row.u_id,
     userimage: row.userimage,
     created_at: row.created_at,
 
@@ -133,6 +134,7 @@ function formatPlayer(row) {
       id: row.id,
       username: row.username,
       u_id: row.u_id,
+      uid: row.u_id,
       userimage: row.userimage,
       created_at: row.created_at,
       account_type: row.account_type ?? 0,
@@ -2005,8 +2007,7 @@ class AdminService {
 
   async getPlayers(query = {}) {
     if (query.id || query.player_id) {
-      const targetId = Number(query.id || query.player_id);
-      return this.getPlayerById(targetId);
+      return this.getPlayerById(query.id || query.player_id);
     }
 
     const limit = Math.min(100, Math.max(1, parseInt(query.limit, 10) || 10));
@@ -2094,10 +2095,19 @@ class AdminService {
       conditions.push("u.illegal_count = 0");
     }
 
-    if (query.search && String(query.search).trim() !== "") {
-      const s = `%${String(query.search).trim()}%`;
-      conditions.push("(u.username LIKE ? OR u.mobile LIKE ? OR u.email LIKE ? OR u.u_id LIKE ?)");
-      params.push(s, s, s, s);
+    const searchRaw =
+      query.search ??
+      query.uid ??
+      query.u_id ??
+      query.user_id ??
+      query.q ??
+      query.keyword;
+    if (searchRaw && String(searchRaw).trim() !== "") {
+      const s = `%${String(searchRaw).trim()}%`;
+      conditions.push(
+        "(u.username LIKE ? OR u.mobile LIKE ? OR u.email LIKE ? OR u.u_id LIKE ? OR CAST(u.id AS CHAR) LIKE ?)",
+      );
+      params.push(s, s, s, s, s);
     }
 
     if (query.is_high_roller === "true" || query.is_high_roller === "1" || query.is_high_roller === true) {
@@ -2172,8 +2182,9 @@ class AdminService {
 
   async getPlayerById(id) {
     const pool = this.poolProvider();
-    const [rows] = await pool.execute(
-      `SELECT
+    const raw = String(id ?? "").trim();
+    const numericId = /^\d+$/.test(raw) ? Number(raw) : -1;
+    const baseSelect = `SELECT
          u.id,
          u.username,
          u.u_id,
@@ -2198,11 +2209,26 @@ class AdminService {
          COALESCE((SELECT SUM(b.amount) FROM bets b WHERE b.userid = u.id), 0) AS bets_turnover,
          COALESCE((SELECT SUM(p.cash) FROM payins p WHERE p.user_id = u.id AND p.status = 2), 0) AS total_deposit
        FROM users u
-       LEFT JOIN users s ON s.id = u.referral_user_id
+       LEFT JOIN users s ON s.id = u.referral_user_id`;
+
+    let rows = [];
+    if (numericId > 0) {
+      [rows] = await pool.execute(
+        `${baseSelect}
        WHERE u.id = ? AND u.account_type = 0
        LIMIT 1`,
-      [Number(id)],
-    );
+        [numericId],
+      );
+    }
+
+    if (rows.length === 0 && raw) {
+      [rows] = await pool.execute(
+        `${baseSelect}
+       WHERE u.u_id = ? AND COALESCE(u.account_type, 0) = 0
+       LIMIT 1`,
+        [raw],
+      );
+    }
 
     if (rows.length === 0) {
       throw new AppError(404, "PLAYER_NOT_FOUND", "Player not found");

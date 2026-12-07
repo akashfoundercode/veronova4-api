@@ -87,6 +87,10 @@ function createMockPool() {
         const found = mockUsers.find((u) => u.id === params[0]);
         return [found ? [found] : [], []];
       }
+      if (sql.includes("WHERE u.u_id = ?")) {
+        const found = mockUsers.find((u) => String(u.u_id) === String(params[0]));
+        return [found ? [found] : [], []];
+      }
       if (sql.includes("UPDATE users SET") && sql.includes("WHERE id = ? AND account_type = 0")) {
         const targetId = params[params.length - 1];
         const found = mockUsers.find((u) => u.id === targetId);
