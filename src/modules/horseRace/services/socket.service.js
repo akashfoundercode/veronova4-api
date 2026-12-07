@@ -880,10 +880,12 @@
                 this.stopLiveRunningTrackSimulation();
                 const race = data?.race || {};
                 const winner = data?.winner || {};
+                const resultState = raceEngine.getCurrentState();
                 this.emitGameState({
                     eventType: 'result',
                     gameSerial: String(race.game_serial ?? race.gameSerial ?? ''),
                     status: race.status || RACE_STATUSES.RESULT,
+                    timeRemainingSec: resultState.timeRemainingSec,
                     result: {
                         raceId: Number(race.id ?? race.race_id ?? race.raceId) || null,
                         gameSerial: String(race.game_serial ?? race.gameSerial ?? ''),
