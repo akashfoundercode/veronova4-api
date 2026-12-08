@@ -69,13 +69,15 @@
         /**
          * Broadcast to all connected race clients on root, /horse-race, and all alias namespaces
          */
-        emitToRaces(event, data) {
+        emitToRaces(event, data, { volatile = false } = {}) {
             const targets = [this.io, this.rootIo, ...(this.namespaceAliases || [])];
             const seen = new Set();
             for (const t of targets) {
                 if (t && !seen.has(t)) {
                     seen.add(t);
-                    if (typeof t.to === 'function') t.to('races').emit(event, data);
+                    if (volatile && t.volatile && typeof t.volatile.to === 'function') {
+                        t.volatile.to('races').emit(event, data);
+                    } else if (typeof t.to === 'function') t.to('races').emit(event, data);
                     else if (typeof t.emit === 'function') t.emit(event, data);
                 }
             }
@@ -113,7 +115,7 @@
                 // copies makes the initial gameState unnecessarily large.
                 delete payload.betPool;
                 if (socket && typeof socket.emit === 'function') socket.emit('gameState', payload);
-                else this.emitToRaces('gameState', payload);
+                else this.emitToRaces('gameState', payload, { volatile: payload.eventType === 'running' });
             } catch (err) {
                 const now = Date.now();
                 if (!this.lastGameStateEmitErrorAt || now - this.lastGameStateEmitErrorAt >= 5000) {

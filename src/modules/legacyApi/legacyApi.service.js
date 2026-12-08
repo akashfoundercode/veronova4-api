@@ -155,34 +155,166 @@ class LegacyApiService {
     }
   }
 
-  async totalBetDetails({ userid, type }) {
-    const userId = Number(userid);
-    const period = Number(type);
+  async totalBetDetails({ userid, user_id, id, type = 1 }) {
+    const userId = Number(userid ?? user_id ?? id);
+    const period = Number(type || 1);
     if (!Number.isInteger(userId) || userId < 1) throw new AppError(400, "VALIDATION_ERROR", "The userid field is required.");
     if (![1, 2, 3, 4].includes(period)) throw new AppError(400, "VALIDATION_ERROR", "type must be 1, 2, 3, or 4.");
     const pool = this.poolProvider();
     const [users] = await pool.execute("SELECT id FROM users WHERE id = ? LIMIT 1", [userId]);
     if (!users.length) throw new AppError(404, "USER_NOT_FOUND", "User not found.");
+
     const dateWhere = {
       1: "created_at >= CURDATE() AND created_at < CURDATE() + INTERVAL 1 DAY",
       2: "created_at >= CURDATE() - INTERVAL 1 DAY AND created_at < CURDATE()",
       3: "created_at >= CURDATE() - INTERVAL 6 DAY AND created_at < CURDATE() + INTERVAL 1 DAY",
       4: "created_at >= CURDATE() - INTERVAL 1 MONTH AND created_at < CURDATE() + INTERVAL 1 DAY",
     }[period];
-    const sources = [
-      { game: "Wingo Game", table: "bets", userColumn: "userid", winColumn: "win_amount" },
-      { game: "chicken Road Game", table: "chicken_bets", userColumn: "user_id", winColumn: "win_amount" },
-      { game: "aviator Game", table: "aviator_bet", userColumn: "uid", winColumn: "win" },
-    ];
+
+    const formatIstDate = (val) => {
+      if (!val) return null;
+      const d = val instanceof Date ? val : new Date(val);
+      if (Number.isNaN(d.getTime())) return String(val);
+      const parts = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false,
+      }).formatToParts(d);
+      const m = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+      return `${m.year}-${m.month}-${m.day} ${m.hour}:${m.minute}:${m.second}`;
+    };
+
     const data = [];
-    for (const source of sources) {
-      const [rows] = await pool.execute(
-        `SELECT COALESCE(SUM(amount), 0) AS total_bet_amount, COUNT(id) AS total_bet_count, COALESCE(SUM(${source.winColumn}), 0) AS total_win_amount FROM ${source.table} WHERE ${source.userColumn} = ? AND ${dateWhere}`,
-        [userId],
-      );
-      data.push({ game: source.game, total_bet_amount: Number(rows[0]?.total_bet_amount || 0), total_bet_count: Number(rows[0]?.total_bet_count || 0), total_win_amount: Number(rows[0]?.total_win_amount || 0) });
+
+    // 1. Games stored in the shared `bets` table grouped by game_id
+    const betsGameGroups = [
+      { game: "Wingo Game", gameIds: [1, 2, 3, 4] },
+      { game: "TRX Game", gameIds: [6, 7, 8, 9] },
+      { game: "Dragon Tiger", gameIds: [10] },
+      { game: "Andar Bahar", gameIds: [13] },
+      { game: "Head & Tail", gameIds: [14] },
+      { game: "7 Up Down", gameIds: [15] },
+      { game: "Red Black", gameIds: [16] },
+      { game: "Jackpot", gameIds: [18] },
+      { game: "Titli", gameIds: [20] },
+      { game: "Horse Race", gameIds: [24] },
+    ];
+
+    for (const grp of betsGameGroups) {
+      try {
+        const placeholders = grp.gameIds.map(() => "?").join(",");
+        const [rows] = await pool.execute(
+          `SELECT COALESCE(SUM(amount), 0) AS total_bet_amount,
+                  COUNT(id) AS total_bet_count,
+                  COALESCE(SUM(win_amount), 0) AS total_win_amount,
+                  MAX(created_at) AS last_bet_at
+           FROM bets
+           WHERE (userid = ? OR user_id = ?) AND game_id IN (${placeholders}) AND ${dateWhere}`,
+          [userId, userId, ...grp.gameIds],
+        );
+        const row = rows[0] || {};
+        const lastBet = formatIstDate(row.last_bet_at);
+        data.push({
+          game: grp.game,
+          total_bet_amount: Number(row.total_bet_amount || 0),
+          total_bet_count: Number(row.total_bet_count || 0),
+          total_win_amount: Number(row.total_win_amount || 0),
+          date: lastBet,
+          last_bet_at: lastBet,
+        });
+      } catch {
+        // Fallback if bets.user_id column is absent in an older schema
+        try {
+          const placeholders = grp.gameIds.map(() => "?").join(",");
+          const [rows] = await pool.execute(
+            `SELECT COALESCE(SUM(amount), 0) AS total_bet_amount,
+                    COUNT(id) AS total_bet_count,
+                    COALESCE(SUM(win_amount), 0) AS total_win_amount,
+                    MAX(created_at) AS last_bet_at
+             FROM bets
+             WHERE userid = ? AND game_id IN (${placeholders}) AND ${dateWhere}`,
+            [userId, ...grp.gameIds],
+          );
+          const row = rows[0] || {};
+          const lastBet = formatIstDate(row.last_bet_at);
+          data.push({
+            game: grp.game,
+            total_bet_amount: Number(row.total_bet_amount || 0),
+            total_bet_count: Number(row.total_bet_count || 0),
+            total_win_amount: Number(row.total_win_amount || 0),
+            date: lastBet,
+            last_bet_at: lastBet,
+          });
+        } catch {
+          data.push({
+            game: grp.game,
+            total_bet_amount: 0,
+            total_bet_count: 0,
+            total_win_amount: 0,
+            date: null,
+            last_bet_at: null,
+          });
+        }
+      }
     }
-    return { status: 200, message: "All bet details fetched successfully", grand_total: data.reduce((total, item) => total + item.total_bet_amount, 0), data };
+
+    // 2. Games stored in dedicated bet tables
+    const sources = [
+      { game: "Chicken Road Game", table: "chicken_bets", userColumn: "user_id", winColumn: "win_amount" },
+      { game: "Aviator Game", table: "aviator_bet", userColumn: "uid", winColumn: "win" },
+      { game: "Mines Game", table: "minegame_bet", userColumn: "userid", winColumn: "win_amount" },
+      { game: "Plinko Game", table: "plinko_bets", userColumn: "userid", winColumn: "win_amount" },
+      { game: "Keno Game", table: "keno_bet", userColumn: "userid", winColumn: "win_amount" },
+      { game: "Balloon Game", table: "balloon_bet", userColumn: "uid", winColumn: "win" },
+      { game: "High Low Game", table: "high_low_bets", userColumn: "userid", winColumn: "win_amount" },
+      { game: "Teen Patti Game", table: "teen_patti_bet", userColumn: "userid", winColumn: "win_amount" },
+      { game: "Blockchain Lottery", table: "lottery_bets", userColumn: "user_id", winColumn: "win_amount" },
+      { game: "Spin2Win Game", table: "spin_bets", userColumn: "user_id", winColumn: "win_amount" },
+      { game: "Triple Chance Game", table: "triplechance_bets", userColumn: "user_id", winColumn: "win_amount" },
+      { game: "Fun Target Game", table: "fun_bets", userColumn: "user_id", winColumn: "win_amount" },
+      { game: "Mini Roulette Game", table: "mini_roulette_bets", userColumn: "userid", winColumn: "win_amount" },
+      { game: "Stack Tower Game", table: "stack_tower_bets", userColumn: "user_id", winColumn: "win_amount" },
+    ];
+
+    for (const source of sources) {
+      try {
+        const [rows] = await pool.execute(
+          `SELECT COALESCE(SUM(amount), 0) AS total_bet_amount,
+                  COUNT(id) AS total_bet_count,
+                  COALESCE(SUM(${source.winColumn}), 0) AS total_win_amount,
+                  MAX(created_at) AS last_bet_at
+           FROM ${source.table}
+           WHERE ${source.userColumn} = ? AND ${dateWhere}`,
+          [userId],
+        );
+        const row = rows[0] || {};
+        const lastBet = formatIstDate(row.last_bet_at);
+        data.push({
+          game: source.game,
+          total_bet_amount: Number(row.total_bet_amount || 0),
+          total_bet_count: Number(row.total_bet_count || 0),
+          total_win_amount: Number(row.total_win_amount || 0),
+          date: lastBet,
+          last_bet_at: lastBet,
+        });
+      } catch {
+        // Optional game table may not exist in all environments
+      }
+    }
+
+    return {
+      status: 200,
+      message: "All bet details fetched successfully",
+      grand_total: data.reduce((total, item) => total + item.total_bet_amount, 0),
+      total_bet_count: data.reduce((total, item) => total + item.total_bet_count, 0),
+      total_win_amount: data.reduce((total, item) => total + item.total_win_amount, 0),
+      data,
+    };
   }
 
   async beginnerGuide(options = {}) {

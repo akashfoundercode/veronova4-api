@@ -25,6 +25,7 @@ router.post("/gift-cart-apply", acceptFormData, controller.applyGift);
 router.post("/apply_gift", acceptFormData, controller.applyGift);
 router.post("/apply-gift", acceptFormData, controller.applyGift);
 router.get("/total_bet_details", controller.totalBetDetails);
+router.post("/total_bet_details", controller.totalBetDetails);
 router.get("/beginner_guide", controller.beginnerGuide);
 router.post("/beginner_guide", controller.beginnerGuide);
 router.get("/beginner-guide", controller.beginnerGuide);

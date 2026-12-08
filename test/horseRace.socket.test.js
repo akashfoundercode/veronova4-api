@@ -12,7 +12,18 @@
     const rootEmissions = [];
     const nsEmissions = [];
 
+    const makeVolatile = (emissions) => ({
+      to() {
+        return {
+          emit(event, payload) {
+            emissions.push({ event, payload, volatile: true });
+          },
+        };
+      },
+    });
+
     const rootSocket = {
+      volatile: makeVolatile(rootEmissions),
       on(event, handler) {
         rootHandlers.set(event, handler);
       },
@@ -29,6 +40,7 @@
     };
 
     const nsSocket = {
+      volatile: makeVolatile(nsEmissions),
       on(event, handler) {
         nsHandlers.set(event, handler);
       },
@@ -62,6 +74,24 @@
 
     assert.equal(mock.rootHandlers.has("connection"), true);
     assert.equal(mock.nsHandlers.has("connection"), true);
+
+    service.stop();
+  });
+
+  test("gameState uses volatile delivery only for running animation frames", () => {
+    const mock = createSocketIoMock();
+    const service = new SocketService();
+    service.initialize(mock.io);
+
+    service.emitGameState({ eventType: "running", gameSerial: "race-1" });
+    service.emitGameState({ eventType: "betting_open_tick", gameSerial: "race-1" });
+
+    const running = mock.nsEmissions.find((emission) => emission.event === "gameState");
+    const timerTick = mock.nsEmissions.find(
+      (emission) => emission.event === "gameState" && !emission.volatile,
+    );
+    assert.equal(running.volatile, true);
+    assert.equal(timerTick.payload.eventType, "betting_open_tick");
 
     service.stop();
   });

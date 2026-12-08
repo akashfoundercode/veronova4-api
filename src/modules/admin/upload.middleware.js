@@ -16,7 +16,7 @@ const storage = multer.diskStorage({
     cb(null, `slider-${uniqueSuffix}${ext}`);
   },
 });
-
+  
 const fileFilter = (_req, file, cb) => {
   if (!file) return cb(null, true);
   const allowed = [

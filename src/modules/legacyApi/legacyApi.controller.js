@@ -73,7 +73,7 @@ module.exports = {
     };
     return service.applyGift(payload);
   }),
-  totalBetDetails: (req, res) => run(res, () => service.totalBetDetails(req.query)),
+  totalBetDetails: (req, res) => run(res, () => service.totalBetDetails({ ...(req.query || {}), ...(req.body || {}) })),
   beginnerGuide: (req, res) => run(res, () => {
     let host = null;
     try {
