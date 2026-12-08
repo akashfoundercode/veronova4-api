@@ -14,17 +14,38 @@ const { raceEngine: horseRaceEngine } = require("./modules/horseRace/services/ra
 const { isHorseDatabaseConfigured } = require("./modules/horseRace/config/database");
 const { ensureAllTables } = require("./config/schemaBootstrap");
 
+process.on("unhandledRejection", (reason) => {
+  console.error("[Process] Unhandled Rejection:", reason);
+});
+
+process.on("uncaughtException", (error) => {
+  console.error("[Process] Uncaught Exception:", error);
+});
+
 const httpServer = app.listen(config.port, async () => {
   console.log(`Veronova API listening on port ${config.port}`);
-  await ensureAllTables();
-  horseRaceEngine.start();
+  try {
+    await ensureAllTables();
+    horseRaceEngine.start();
+  } catch (error) {
+    console.error("[Startup] Initialization error:", error.message);
+  }
 });
+
+httpServer.on("error", (error) => {
+  console.error(`[HTTP Server Error] ${error.code || "ERROR"}: ${error.message}`);
+});
+
 const io = new Server(httpServer, {
   cors: {
     origin: "*",
     methods: ["GET", "POST"],
     credentials: true,
   },
+});
+
+io.engine.on("connection_error", (err) => {
+  console.error(`[Socket.IO] Engine connection error (${err.code}): ${err.message}`);
 });
 const aviatorSocket = createAviatorSocket(io);
 const wingoSocket = createWingoSocket(io);
