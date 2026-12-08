@@ -157,14 +157,16 @@ class LegacyApiService {
 
   async totalBetDetails({ userid, user_id, id, type = 1 }) {
     const userId = Number(userid ?? user_id ?? id);
-    const period = Number(type || 1);
+    const isAllTime = String(type).toLowerCase() === "all" || Number(type) === 0;
+    const period = isAllTime ? 0 : Number(type || 1);
     if (!Number.isInteger(userId) || userId < 1) throw new AppError(400, "VALIDATION_ERROR", "The userid field is required.");
-    if (![1, 2, 3, 4].includes(period)) throw new AppError(400, "VALIDATION_ERROR", "type must be 1, 2, 3, or 4.");
+    if (![0, 1, 2, 3, 4].includes(period)) throw new AppError(400, "VALIDATION_ERROR", "type must be 0 (all), 1, 2, 3, or 4.");
     const pool = this.poolProvider();
     const [users] = await pool.execute("SELECT id FROM users WHERE id = ? LIMIT 1", [userId]);
     if (!users.length) throw new AppError(404, "USER_NOT_FOUND", "User not found.");
 
     const dateWhere = {
+      0: "1=1",
       1: "created_at >= CURDATE() AND created_at < CURDATE() + INTERVAL 1 DAY",
       2: "created_at >= CURDATE() - INTERVAL 1 DAY AND created_at < CURDATE()",
       3: "created_at >= CURDATE() - INTERVAL 6 DAY AND created_at < CURDATE() + INTERVAL 1 DAY",
@@ -405,10 +407,23 @@ class LegacyApiService {
     const pool = this.poolProvider();
     await this.ensureFeedbackTable(pool);
 
-    await pool.execute(
-      "INSERT INTO feedbacks (userid, description, status, created_at, updated_at) VALUES (?, ?, 1, NOW(), NOW())",
-      [userId, description],
-    );
+    try {
+      await pool.execute(
+        "INSERT INTO feedbacks (userid, description, status, created_at, updated_at) VALUES (?, ?, 1, NOW(), NOW())",
+        [userId, description],
+      );
+    } catch (error) {
+      if (error && error.code === "ER_DUP_ENTRY") {
+        const [maxRows] = await pool.execute("SELECT COALESCE(MAX(id), 0) + 1 AS next_id FROM feedbacks");
+        const nextId = Number(maxRows?.[0]?.next_id || 1);
+        await pool.execute(
+          "INSERT INTO feedbacks (id, userid, description, status, created_at, updated_at) VALUES (?, ?, ?, 1, NOW(), NOW())",
+          [nextId, userId, description],
+        );
+      } else {
+        throw error;
+      }
+    }
 
     return {
       message: "Successfully",
