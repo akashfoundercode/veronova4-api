@@ -1131,12 +1131,42 @@ class DragonTigerService {
           ],
         );
       } catch (insertErr) {
-        // Fallback for minimal schema
-        await connection.execute(
-          `INSERT INTO bet_results (number, games_no, game_id, card_id, status, json, created_at, updated_at)
-           VALUES (?, ?, ?, ?, 1, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
-          [resultNumber, gameNo, gameId, cardIds, cardImages],
-        );
+        if (insertErr && insertErr.code === "ER_DUP_ENTRY") {
+          const [maxRows] = await connection.execute("SELECT COALESCE(MAX(id), 0) + 1 AS next_id FROM bet_results");
+          const nextId = Number(maxRows?.[0]?.next_id || 1);
+          try {
+            await connection.execute(
+              `INSERT INTO bet_results (id, number, win_number, games_no, game_id, card_id, card_name, image, multiplier, random_card, status, json, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+              [
+                nextId,
+                resultNumber,
+                resultNumber,
+                gameNo,
+                gameId,
+                cardIds,
+                cardName,
+                dealt.dragon.image,
+                payoutMultiplier,
+                resultNumber,
+                cardImages,
+              ],
+            );
+          } catch {
+            await connection.execute(
+              `INSERT INTO bet_results (id, number, games_no, game_id, card_id, status, json, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, 1, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+              [nextId, resultNumber, gameNo, gameId, cardIds, cardImages],
+            );
+          }
+        } else {
+          // Fallback for minimal schema
+          await connection.execute(
+            `INSERT INTO bet_results (number, games_no, game_id, card_id, status, json, created_at, updated_at)
+             VALUES (?, ?, ?, ?, 1, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+            [resultNumber, gameNo, gameId, cardIds, cardImages],
+          );
+        }
       }
 
       // Settle bets for this round
