@@ -8,6 +8,7 @@ const { createWingoSocket } = require("./modules/wingo/wingo.socket");
 const { createStackTowerSocket } = require("./modules/stackTower/stackTower.socket");
 const { createPlinkoSocket } = require("./modules/plinko/plinko.socket");
 const { createDragonTigerSocket } = require("./modules/dragonTiger/dragonTiger.socket");
+const { createSevenUpDownSocket } = require("./modules/sevenUpDown/sevenUpDown.socket");
 const { socketService: horseRaceSocketService } = require("./modules/horseRace/services/socket.service");
 const { raceEngine: horseRaceEngine } = require("./modules/horseRace/services/raceEngine");
 const { isHorseDatabaseConfigured } = require("./modules/horseRace/config/database");
@@ -30,6 +31,7 @@ const wingoSocket = createWingoSocket(io);
 const stackTowerSocket = createStackTowerSocket(io);
 const plinkoSocket = createPlinkoSocket(io);
 const dragonTigerSocket = createDragonTigerSocket(io);
+const sevenUpDownSocket = createSevenUpDownSocket(io);
 horseRaceSocketService.initialize(io);
 
 httpServer.on("close", () => {
@@ -38,6 +40,7 @@ httpServer.on("close", () => {
   if (stackTowerSocket) stackTowerSocket.stop();
   if (plinkoSocket) plinkoSocket.stop();
   if (dragonTigerSocket) dragonTigerSocket.stop();
+  if (sevenUpDownSocket) sevenUpDownSocket.stop();
   horseRaceSocketService.stop();
   horseRaceEngine.stop();
 });

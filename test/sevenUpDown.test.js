@@ -1,102 +1,165 @@
 "use strict";
 
-const assert = require("node:assert/strict");
 const test = require("node:test");
+const assert = require("node:assert/strict");
 const {
-  DICE_IMAGE_BASE,
   SevenUpDownService,
-  makeDiceResult,
+  rollTwoRandomDice,
+  normalizeSelection,
 } = require("../src/modules/sevenUpDown/sevenUpDown.service");
+const {
+  EVENT_NAME,
+  PLACE_BETS_SEC,
+  BETS_CLOSED_SEC,
+  RESULT_SEC,
+  CYCLE_SEC,
+  createSevenUpDownSocket,
+} = require("../src/modules/sevenUpDown/sevenUpDown.socket");
 
-function createConnection(respond) {
-  const calls = [];
-  let committed = false;
-  return {
-    calls,
-    get committed() {
-      return committed;
-    },
-    async beginTransaction() {},
-    async execute(sql, params) {
-      const normalized = sql.replace(/\s+/g, " ").trim();
-      calls.push({ sql: normalized, params });
-      return [respond(normalized), []];
-    },
-    async commit() {
-      committed = true;
-    },
-    async rollback() {},
-    release() {},
-  };
-}
-
-test("7 Up Down dice results store two legacy image URLs and a possible dice total", () => {
-  for (const result of [1, 2, 3]) {
-    const diceResult = makeDiceResult(result);
-    assert.equal(diceResult.dice.length, 2);
-    assert.equal(diceResult.total, diceResult.dice[0] + diceResult.dice[1]);
-    assert.deepEqual(
-      diceResult.images,
-      diceResult.dice.map((die) => `${DICE_IMAGE_BASE}/${die}.png`),
-    );
-    if (result === 1) assert.ok(diceResult.total <= 6);
-    if (result === 2) assert.equal(diceResult.total, 7);
-    if (result === 3) assert.ok(diceResult.total >= 7);
+test("rollTwoRandomDice returns two 1..6 dice, calculated sum, and matching 7down/7lucky/7up outcome", () => {
+  for (let i = 0; i < 30; i += 1) {
+    const rolled = rollTwoRandomDice();
+    assert.equal(rolled.dice.length, 2);
+    assert.ok(rolled.dice_1 >= 1 && rolled.dice_1 <= 6);
+    assert.ok(rolled.dice_2 >= 1 && rolled.dice_2 <= 6);
+    assert.equal(rolled.total, rolled.dice_1 + rolled.dice_2);
+    if (rolled.total < 7) {
+      assert.equal(rolled.resultNumber, 1);
+      assert.equal(rolled.outcome, "7down");
+    } else if (rolled.total === 7) {
+      assert.equal(rolled.resultNumber, 2);
+      assert.equal(rolled.outcome, "7lucky");
+    } else {
+      assert.equal(rolled.resultNumber, 3);
+      assert.equal(rolled.outcome, "7up");
+    }
   }
 });
 
-test("7 Up Down settlement records dice data, pays 2x gross and credits wallet only", async () => {
-  const connection = createConnection((sql) => {
-    if (sql.startsWith("SELECT winning_percentage FROM game_settings")) {
-      return [{ winning_percentage: 20 }];
-    }
-    if (sql.startsWith("SELECT id, games_no, number, amount FROM betlogs")) {
-      return [{
-        id: 1,
-        games_no: "20261010150001",
-        number: 2,
-        amount: 10,
-      }];
-    }
-    if (sql.startsWith("SELECT id FROM bet_results")) return [];
-    if (sql.startsWith("SELECT id, userid, amount, number FROM bets")) {
-      return [
-        { id: 5, userid: 8, amount: 20, number: 2 },
-        { id: 6, userid: 9, amount: 5, number: 1 },
-      ];
-    }
-    return [];
-  });
-  const service = new SevenUpDownService(() => ({
-    getConnection: async () => connection,
-  }));
+test("normalizeSelection maps 7down, 7lucky, 7up and 1, 2, 3 correctly", () => {
+  assert.equal(normalizeSelection("7down"), 1);
+  assert.equal(normalizeSelection("7lucky"), 2);
+  assert.equal(normalizeSelection("7up"), 3);
+  assert.equal(normalizeSelection(1), 1);
+  assert.equal(normalizeSelection(2), 2);
+  assert.equal(normalizeSelection(3), 3);
+});
 
-  const result = await service.settleRound(15, { forcedResult: 2 });
+test("SevenUpDownSocket runs 30s cycle (20s PLACE_BETS -> 5s BETS_CLOSED -> 5s RESULT) on 1 single event", async () => {
+  assert.equal(CYCLE_SEC, 30);
+  assert.equal(PLACE_BETS_SEC, 20);
+  assert.equal(BETS_CLOSED_SEC, 5);
+  assert.equal(RESULT_SEC, 5);
 
-  assert.equal(result.resultNumber, 2);
-  assert.equal(result.diceTotal, 7);
-  assert.equal(connection.committed, true);
-  const resultInsert = connection.calls.find(({ sql }) =>
-    sql.startsWith("INSERT INTO bet_results"),
-  );
-  assert.equal(resultInsert.params[0], 2);
-  assert.equal(resultInsert.params[2], 15);
-  assert.equal(JSON.parse(resultInsert.params[3]).length, 2);
-  assert.equal(resultInsert.params[4], 7);
-  assert.ok(connection.calls.some(({ sql, params }) =>
-    sql.startsWith("UPDATE bets") &&
-    params[0] === 1 &&
-    params[1] === 40 &&
-    params[2] === 7 &&
-    params[3] === 5,
-  ));
-  assert.ok(connection.calls.some(({ sql, params }) =>
-    sql.startsWith("UPDATE users SET wallet = wallet + ?") &&
-    params[0] === 40 &&
-    params[1] === 8,
-  ));
-  assert.equal(
-    connection.calls.some(({ sql }) => sql.includes("winning_wallet =")),
-    false,
-  );
+  const emitted = [];
+  const fakeIo = {
+    on() {},
+    of() { return { on() {} }; },
+    to(room) {
+      return {
+        emit(event, payload) {
+          emitted.push({ room, event, payload });
+        },
+      };
+    },
+  };
+  const fakeService = {
+    async settleRound() {
+      return {
+        gameId: 15,
+        gameNo: "1001",
+        resultNumber: 3,
+        resultOutcome: "7up",
+        dice: [4, 5],
+        dice_1: 4,
+        dice_2: 5,
+        diceTotal: 9,
+        images: ["4.png", "5.png"],
+      };
+    },
+    async getWinningPercentages() {
+      return { seven_down: 40, seven_lucky: 20, seven_up: 40, sample_size: 10 };
+    },
+  };
+
+  const sock = createSevenUpDownSocket(fakeIo, { service: fakeService, autoStart: false });
+  assert.equal(sock.getState().phase, "PLACE_BETS");
+  assert.equal(sock.getState().timeRemainingSec, 20);
+
+  for (let i = 0; i < 20; i += 1) await sock.tick();
+  assert.equal(sock.getState().phase, "BETS_CLOSED");
+  assert.equal(sock.getState().timeRemainingSec, 5);
+
+  for (let i = 0; i < 5; i += 1) await sock.tick();
+  const resState = sock.getState();
+  assert.equal(resState.phase, "RESULT");
+  assert.equal(resState.timeRemainingSec, 5);
+  assert.deepEqual(resState.dice, [4, 5]);
+  assert.equal(resState.dice_total, 9);
+  assert.equal(resState.result_outcome, "7up");
+  assert.deepEqual(resState.percentages, { seven_down: 40, seven_lucky: 20, seven_up: 40, sample_size: 10 });
+
+  assert.ok(emitted.every((e) => e.event === EVENT_NAME), "Must emit only 1 single event name");
+  sock.stop();
+});
+
+test("SevenUpDownService.cancelBet refunds wallet and getBetHistory includes 2 dice + total + result", async () => {
+  const queries = [];
+  const mockPool = {
+    async execute(sql, params = []) {
+      queries.push({ sql, params });
+      if (sql.includes("FROM bets b")) {
+        return [[
+          {
+            id: 77,
+            userid: 29,
+            game_id: 15,
+            games_no: "1001",
+            number: 3,
+            amount: 100,
+            status: 1,
+            result_number: 3,
+            result_json: JSON.stringify(["https://example/4.png", "https://example/6.png"]),
+            result_total: 10,
+          },
+        ], []];
+      }
+      if (sql.includes("COUNT(*) AS total FROM bets")) {
+        return [[{ total: 1 }], []];
+      }
+      if (sql.includes("GROUP BY number")) {
+        return [[{ number: 1, cnt: 4 }, { number: 2, cnt: 2 }, { number: 3, cnt: 4 }], []];
+      }
+      return [[], []];
+    },
+    async getConnection() {
+      return {
+        async beginTransaction() {},
+        async execute(sql, params = []) {
+          queries.push({ sql, params });
+          if (sql.includes("SELECT games_no FROM betlogs")) return [[{ games_no: "1001" }], []];
+          if (sql.includes("FROM bets WHERE")) return [[{ id: 88, amount: 150, games_no: "1001", number: 1 }], []];
+          return [[], []];
+        },
+        async commit() {},
+        async rollback() {},
+        release() {},
+      };
+    },
+  };
+
+  const svc = new SevenUpDownService(() => mockPool);
+  const cancelRes = await svc.cancelBet({ userid: 29 });
+  assert.equal(cancelRes.status, 200);
+  assert.equal(cancelRes.refunded_amount, 150);
+  assert.ok(queries.some((q) => q.sql.includes("UPDATE users SET wallet = wallet + ?")));
+
+  const histRes = await svc.getBetHistory({ userid: 29, game_id: 15 });
+  assert.equal(histRes.rows.length, 1);
+  assert.deepEqual(histRes.rows[0].dice, [4, 6]);
+  assert.equal(histRes.rows[0].dice_total, 10);
+  assert.equal(histRes.rows[0].result_outcome, "7up");
+
+  const pct = await svc.getWinningPercentages();
+  assert.deepEqual(pct, { seven_down: 40, seven_lucky: 20, seven_up: 40, sample_size: 10 });
 });

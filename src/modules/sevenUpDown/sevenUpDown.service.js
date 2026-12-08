@@ -9,6 +9,71 @@ const AppError = require("../../shared/errors/AppError");
 const SEVEN_UP_DOWN_GAME_ID = 15;
 const DICE_IMAGE_BASE = "https://magicwinner.motug.com/public/uploads/7up";
 
+function normalizeSelection(value) {
+  if (value === undefined || value === null) return null;
+  const raw = String(value).trim().toLowerCase();
+  if (["1", "7down", "7_down", "down"].includes(raw)) return 1;
+  if (["2", "7lucky", "7_lucky", "lucky", "7"].includes(raw)) return 2;
+  if (["3", "7up", "7_up", "up"].includes(raw)) return 3;
+  return null;
+}
+
+function selectionOutcome(resultNumber) {
+  const num = Number(resultNumber);
+  if (num === 1) return "7down";
+  if (num === 2) return "7lucky";
+  if (num === 3) return "7up";
+  return null;
+}
+
+function rollTwoRandomDice() {
+  const dice1 = randomInt(1, 7);
+  const dice2 = randomInt(1, 7);
+  const total = dice1 + dice2;
+  const resultNumber = total < 7 ? 1 : total === 7 ? 2 : 3;
+  return {
+    dice: [dice1, dice2],
+    dice_1: dice1,
+    dice_2: dice2,
+    total,
+    resultNumber,
+    outcome: selectionOutcome(resultNumber),
+    images: [
+      `${DICE_IMAGE_BASE}/${dice1}.png`,
+      `${DICE_IMAGE_BASE}/${dice2}.png`,
+    ],
+  };
+}
+
+function extractDiceFromJson(jsonVal, winNumber) {
+  let parsed = jsonVal;
+  if (typeof jsonVal === "string") {
+    try {
+      parsed = JSON.parse(jsonVal);
+    } catch {
+      parsed = null;
+    }
+  }
+  const dice = [];
+  if (Array.isArray(parsed)) {
+    for (const item of parsed) {
+      const m = String(item).match(/(\d+)\.png/i);
+      if (m) dice.push(Number(m[1]));
+      else if (Number.isInteger(Number(item))) dice.push(Number(item));
+    }
+  }
+  if (dice.length >= 2) {
+    return { dice_1: dice[0], dice_2: dice[1], dice: [dice[0], dice[1]], dice_total: dice[0] + dice[1] };
+  }
+  const total = Number(winNumber);
+  if (Number.isInteger(total) && total >= 2 && total <= 12) {
+    const d1 = Math.min(6, Math.max(1, Math.floor(total / 2)));
+    const d2 = total - d1;
+    return { dice_1: d1, dice_2: d2, dice: [d1, d2], dice_total: total };
+  }
+  return { dice_1: null, dice_2: null, dice: [], dice_total: null };
+}
+
 function makeDiceResult(result) {
   let firstDie;
   let secondDie;
@@ -48,16 +113,189 @@ class SevenUpDownService {
   }
 
   async placeBets(options) {
-    assertSevenUpDownGameId(options.game_id);
+    assertSevenUpDownGameId(options.game_id ?? SEVEN_UP_DOWN_GAME_ID);
+    const normalizedBets = Array.isArray(options.bets)
+      ? options.bets.map((b) => ({
+          ...b,
+          number: normalizeSelection(b.number ?? b.choice ?? b.type) ?? b.number,
+        }))
+      : options.bets;
     return this.betService.placeBets({
       ...options,
+      bets: normalizedBets,
       game_id: SEVEN_UP_DOWN_GAME_ID,
     });
   }
 
+  async cancelBet({ userid, games_no, bet_id }) {
+    const uid = Number(userid);
+    if (!Number.isInteger(uid) || uid <= 0) {
+      throw new AppError(400, "VALIDATION_ERROR", "The userid field is required.");
+    }
+    const connection = await this.poolProvider().getConnection();
+    let txStarted = false;
+    try {
+      await connection.beginTransaction();
+      txStarted = true;
+
+      let targetPeriod = games_no ? String(games_no) : null;
+      if (!targetPeriod && !bet_id) {
+        const [logs] = await connection.execute(
+          "SELECT games_no FROM betlogs WHERE game_id = ? LIMIT 1",
+          [SEVEN_UP_DOWN_GAME_ID],
+        );
+        targetPeriod = logs[0]?.games_no ? String(logs[0].games_no) : null;
+      }
+
+      const where = ["userid = ?", "game_id = ?", "status = 0"];
+      const params = [uid, SEVEN_UP_DOWN_GAME_ID];
+      if (bet_id) {
+        where.push("id = ?");
+        params.push(Number(bet_id));
+      } else if (targetPeriod) {
+        where.push("games_no = ?");
+        params.push(targetPeriod);
+      }
+
+      const [pendingBets] = await connection.execute(
+        `SELECT id, amount, games_no, number FROM bets WHERE ${where.join(" AND ")} FOR UPDATE`,
+        params,
+      );
+      if (!pendingBets.length) {
+        throw new AppError(404, "BET_NOT_FOUND", "No pending 7 Up Down bet found to cancel.");
+      }
+
+      const refundAmount = pendingBets.reduce((sum, b) => sum + Number(b.amount || 0), 0);
+      const ids = pendingBets.map((b) => b.id);
+      const placeholders = ids.map(() => "?").join(",");
+
+      await connection.execute(
+        `DELETE FROM bets WHERE id IN (${placeholders})`,
+        ids,
+      );
+      await connection.execute(
+        "UPDATE users SET wallet = wallet + ?, recharge = recharge + ? WHERE id = ?",
+        [refundAmount, refundAmount, uid],
+      );
+
+      for (const b of pendingBets) {
+        await connection.execute(
+          "UPDATE betlogs SET amount = GREATEST(0, amount - ?) WHERE game_id = ? AND number = ?",
+          [Number(b.amount || 0), SEVEN_UP_DOWN_GAME_ID, Number(b.number)],
+        );
+      }
+
+      await connection.commit();
+      txStarted = false;
+      return {
+        status: 200,
+        message: "Bet cancelled successfully",
+        refunded_amount: Number(refundAmount.toFixed(2)),
+        cancelled_count: pendingBets.length,
+        games_no: pendingBets[0].games_no,
+      };
+    } catch (error) {
+      if (txStarted) await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
   async getBetHistory(options) {
-    assertSevenUpDownGameId(options.game_id);
-    return this.betService.getBetHistory(options);
+    assertSevenUpDownGameId(options.game_id ?? SEVEN_UP_DOWN_GAME_ID);
+    const uid = Number(options.userid);
+    const limit = Number(options.limit ?? 10000);
+    const offset = Number(options.offset ?? 0);
+    const pool = this.poolProvider();
+
+    const where = ["b.userid = ?", "b.game_id = ?"];
+    const params = [uid, SEVEN_UP_DOWN_GAME_ID];
+    if (options.from_date) {
+      where.push("b.created_at >= ?");
+      params.push(options.from_date);
+    }
+    if (options.to_date) {
+      where.push("b.created_at <= ?");
+      params.push(options.to_date);
+    }
+    const whereSql = where.join(" AND ");
+
+    const [rows] = await pool.execute(
+      `SELECT b.*,
+              br.number AS result_number,
+              br.json AS result_json,
+              br.random_card AS result_total
+       FROM bets b
+       LEFT JOIN bet_results br
+         ON br.game_id = b.game_id AND br.games_no = b.games_no
+       WHERE ${whereSql}
+       ORDER BY b.id DESC
+       LIMIT ? OFFSET ?`,
+      [...params, limit, offset],
+    );
+
+    const [countRows] = await pool.execute(
+      `SELECT COUNT(*) AS total FROM bets b WHERE ${whereSql}`,
+      params,
+    );
+
+    const formatted = rows.map((r) => {
+      const diceInfo = extractDiceFromJson(r.result_json, r.result_total ?? r.win_number);
+      const resNum = r.result_number != null ? Number(r.result_number) : null;
+      return {
+        ...r,
+        bet_choice: selectionOutcome(r.number),
+        dice_1: diceInfo.dice_1,
+        dice_2: diceInfo.dice_2,
+        dice: diceInfo.dice,
+        dice_total: diceInfo.dice_total,
+        result_number: resNum,
+        result_outcome: resNum ? selectionOutcome(resNum) : null,
+      };
+    });
+
+    return {
+      rows: formatted,
+      totalBets: Number(countRows?.[0]?.total ?? formatted.length),
+    };
+  }
+
+  async getWinningPercentages() {
+    const pool = this.poolProvider();
+    try {
+      const [rows] = await pool.execute(
+        `SELECT number, COUNT(*) AS cnt
+         FROM (SELECT number FROM bet_results WHERE game_id = ? ORDER BY id DESC LIMIT 100) recent
+         GROUP BY number`,
+        [SEVEN_UP_DOWN_GAME_ID],
+      );
+      const counts = { 1: 0, 2: 0, 3: 0 };
+      let total = 0;
+      for (const r of rows) {
+        const n = Number(r.number);
+        if (counts[n] !== undefined) {
+          counts[n] = Number(r.cnt || 0);
+          total += counts[n];
+        }
+      }
+      if (total > 0) {
+        return {
+          seven_down: Number(((counts[1] / total) * 100).toFixed(2)),
+          seven_lucky: Number(((counts[2] / total) * 100).toFixed(2)),
+          seven_up: Number(((counts[3] / total) * 100).toFixed(2)),
+          sample_size: total,
+        };
+      }
+    } catch {
+      // Fallback to theoretical 2-dice probabilities
+    }
+    return {
+      seven_down: 41.67,
+      seven_lucky: 16.67,
+      seven_up: 41.67,
+      sample_size: 0,
+    };
   }
 
   async getWinAmount(options) {
@@ -230,12 +468,22 @@ class SevenUpDownService {
         throw new AppError(422, "INVALID_RESULT_NUMBER", "7 Up Down result must be 1, 2, or 3.");
       }
 
-      const { total, images } = makeDiceResult(resultNumber);
+      const diceInfo = rollTwoRandomDice();
+      const total = diceInfo.total;
+      const images = diceInfo.images;
+      const finalResultNumber =
+        forcedResult !== undefined || adminResults.length > 0
+          ? resultNumber
+          : diceInfo.resultNumber;
+      const finalDice =
+        forcedResult !== undefined || adminResults.length > 0
+          ? makeDiceResult(finalResultNumber)
+          : diceInfo;
       await connection.execute(
         `INSERT INTO bet_results
           (number, games_no, game_id, status, json, random_card, created_at, updated_at)
          VALUES (?, ?, ?, 1, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
-        [resultNumber, gameNo, SEVEN_UP_DOWN_GAME_ID, JSON.stringify(images), total],
+        [finalResultNumber, gameNo, SEVEN_UP_DOWN_GAME_ID, JSON.stringify(finalDice.images), finalDice.total],
       );
       const [bets] = await connection.execute(
         "SELECT id, userid, amount, number FROM bets WHERE games_no = ? AND game_id = ?",
@@ -243,13 +491,13 @@ class SevenUpDownService {
       );
       const winningAmounts = new Map();
       for (const bet of bets) {
-        const won = Number(bet.number) === resultNumber;
-        const winAmount = won ? Number((Number(bet.amount) * 2).toFixed(2)) : 0;
+        const won = Number(bet.number) === finalResultNumber;
+        const winAmount = won ? Number((Number(bet.amount) * (finalResultNumber === 2 ? 5 : 2)).toFixed(2)) : 0;
         await connection.execute(
           `UPDATE bets
            SET status = ?, win_amount = ?, win_number = ?, updated_at = CURRENT_TIMESTAMP
            WHERE id = ?`,
-          [won ? 1 : 2, winAmount, total, bet.id],
+          [won ? 1 : 2, winAmount, finalDice.total, bet.id],
         );
         if (won && winAmount > 0) {
           winningAmounts.set(
@@ -273,9 +521,14 @@ class SevenUpDownService {
       return {
         gameId: SEVEN_UP_DOWN_GAME_ID,
         gameNo,
-        resultNumber,
-        diceTotal: total,
-        message: `✅ Result generated for Game ID: 15 | Game No: ${gameNo} | Result: ${resultNumber}`,
+        resultNumber: finalResultNumber,
+        resultOutcome: selectionOutcome(finalResultNumber),
+        dice: finalDice.dice,
+        dice_1: finalDice.dice[0],
+        dice_2: finalDice.dice[1],
+        diceTotal: finalDice.total,
+        images: finalDice.images,
+        message: `✅ Result generated for Game ID: 15 | Game No: ${gameNo} | Result: ${finalResultNumber}`,
       };
     } catch (error) {
       if (transactionStarted) await connection.rollback();
@@ -291,4 +544,8 @@ module.exports = {
   SEVEN_UP_DOWN_GAME_ID,
   SevenUpDownService,
   makeDiceResult,
+  rollTwoRandomDice,
+  normalizeSelection,
+  selectionOutcome,
+  extractDiceFromJson,
 };
