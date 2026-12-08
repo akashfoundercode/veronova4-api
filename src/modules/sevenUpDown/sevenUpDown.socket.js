@@ -70,6 +70,7 @@ function createSevenUpDownSocket(io, { service = new SevenUpDownService(), autoS
       result: showResult ? lastResult.resultNumber : null,
       result_outcome: showResult ? lastResult.outcome : null,
       images: showResult ? lastResult.images : [],
+      multipliers: { seven_down: 2, seven_lucky: 5, seven_up: 2 },
       percentages,
       activePlayers: clients.size,
       timestamp: new Date().toISOString(),

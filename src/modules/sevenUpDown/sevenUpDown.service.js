@@ -9,11 +9,17 @@ const AppError = require("../../shared/errors/AppError");
 const SEVEN_UP_DOWN_GAME_ID = 15;
 const DICE_IMAGE_BASE = "https://magicwinner.motug.com/public/uploads/7up";
 
+const PAYOUT_MULTIPLIERS = Object.freeze({
+  1: 2, // 7down (2-6) => 2x
+  2: 5, // 7lucky (7) => 5x
+  3: 2, // 7up (8-12) => 2x
+});
+
 function normalizeSelection(value) {
   if (value === undefined || value === null) return null;
   const raw = String(value).trim().toLowerCase();
   if (["1", "7down", "7_down", "down"].includes(raw)) return 1;
-  if (["2", "7lucky", "7_lucky", "lucky", "7"].includes(raw)) return 2;
+  if (["2", "7lucky", "7luck", "7_lucky", "7_luck", "lucky", "luck", "7"].includes(raw)) return 2;
   if (["3", "7up", "7_up", "up"].includes(raw)) return 3;
   return null;
 }
@@ -77,17 +83,20 @@ function extractDiceFromJson(jsonVal, winNumber) {
 function makeDiceResult(result) {
   let firstDie;
   let secondDie;
-  if (result === 1) {
-    firstDie = randomInt(1, 6);
-    const secondSum = randomInt(firstDie, 7);
-    secondDie = secondSum - firstDie;
-  } else if (result === 2) {
-    firstDie = randomInt(1, 6);
+  if (Number(result) === 1) {
+    // 7down: sum in 2..6
+    const total = randomInt(2, 7);
+    firstDie = randomInt(1, total);
+    secondDie = total - firstDie;
+  } else if (Number(result) === 2) {
+    // 7lucky: sum = 7
+    firstDie = randomInt(1, 7);
     secondDie = 7 - firstDie;
   } else {
-    firstDie = 6;
-    const diceSum = randomInt(firstDie, 13);
-    secondDie = diceSum - firstDie;
+    // 7up: sum in 8..12
+    const total = randomInt(8, 13);
+    firstDie = randomInt(total - 6, 7);
+    secondDie = total - firstDie;
   }
   return {
     dice: [firstDie, secondDie],
@@ -492,7 +501,8 @@ class SevenUpDownService {
       const winningAmounts = new Map();
       for (const bet of bets) {
         const won = Number(bet.number) === finalResultNumber;
-        const winAmount = won ? Number((Number(bet.amount) * (finalResultNumber === 2 ? 5 : 2)).toFixed(2)) : 0;
+        const multiplier = PAYOUT_MULTIPLIERS[finalResultNumber] || 2;
+        const winAmount = won ? Number((Number(bet.amount) * multiplier).toFixed(2)) : 0;
         await connection.execute(
           `UPDATE bets
            SET status = ?, win_amount = ?, win_number = ?, updated_at = CURRENT_TIMESTAMP
@@ -542,6 +552,7 @@ class SevenUpDownService {
 module.exports = {
   DICE_IMAGE_BASE,
   SEVEN_UP_DOWN_GAME_ID,
+  PAYOUT_MULTIPLIERS,
   SevenUpDownService,
   makeDiceResult,
   rollTwoRandomDice,

@@ -4,6 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   SevenUpDownService,
+  makeDiceResult,
   rollTwoRandomDice,
   normalizeSelection,
 } = require("../src/modules/sevenUpDown/sevenUpDown.service");
@@ -36,13 +37,30 @@ test("rollTwoRandomDice returns two 1..6 dice, calculated sum, and matching 7dow
   }
 });
 
-test("normalizeSelection maps 7down, 7lucky, 7up and 1, 2, 3 correctly", () => {
+test("normalizeSelection maps 7down, 7lucky, 7luck, 7up and 1, 2, 3 correctly", () => {
   assert.equal(normalizeSelection("7down"), 1);
   assert.equal(normalizeSelection("7lucky"), 2);
+  assert.equal(normalizeSelection("7luck"), 2);
   assert.equal(normalizeSelection("7up"), 3);
   assert.equal(normalizeSelection(1), 1);
   assert.equal(normalizeSelection(2), 2);
   assert.equal(normalizeSelection(3), 3);
+});
+
+test("makeDiceResult always produces valid 1..6 dice within 2-6 (7down), 7 (7luck), and 8-12 (7up)", () => {
+  for (let i = 0; i < 40; i += 1) {
+    const r1 = makeDiceResult(1);
+    assert.ok(r1.dice[0] >= 1 && r1.dice[0] <= 6 && r1.dice[1] >= 1 && r1.dice[1] <= 6);
+    assert.ok(r1.total >= 2 && r1.total <= 6);
+
+    const r2 = makeDiceResult(2);
+    assert.ok(r2.dice[0] >= 1 && r2.dice[0] <= 6 && r2.dice[1] >= 1 && r2.dice[1] <= 6);
+    assert.equal(r2.total, 7);
+
+    const r3 = makeDiceResult(3);
+    assert.ok(r3.dice[0] >= 1 && r3.dice[0] <= 6 && r3.dice[1] >= 1 && r3.dice[1] <= 6);
+    assert.ok(r3.total >= 8 && r3.total <= 12);
+  }
 });
 
 test("SevenUpDownSocket runs 30s cycle (20s PLACE_BETS -> 5s BETS_CLOSED -> 5s RESULT) on 1 single event", async () => {
