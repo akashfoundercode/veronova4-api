@@ -419,6 +419,26 @@ async function saveMlmLevel(req, res) {
   }
 }
 
+async function deleteMlmLevel(req, res) {
+  try {
+    const targetId = req.params?.id ?? req.body?.id ?? req.query?.id;
+    const result = await service.deleteMlmLevel(targetId);
+    return res.status(200).json({
+      status: 200,
+      message: result.message,
+      data: result.data,
+    });
+  } catch (error) {
+    if (error instanceof AppError) {
+      return res.status(error.statusCode).json({
+        status: error.statusCode,
+        message: error.message,
+      });
+    }
+    throw error;
+  }
+}
+
 async function getSalaryList(req, res) {
   try {
     const query = {
@@ -1289,6 +1309,7 @@ module.exports = {
   getFeedbacks,
   updateFeedback,
   deleteFeedback,
+  deleteMlmLevel,
   getFundTransferHistory,
   getGifts,
   getGiftRedeemedList,

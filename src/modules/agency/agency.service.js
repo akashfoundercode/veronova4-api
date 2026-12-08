@@ -15,6 +15,26 @@ const DEFAULT_MLM_LEVELS = [
   { id: 6, name: "level 6", count: 6, commission: 0.0014, status: 1 },
 ];
 
+async function loadDynamicMlmLevels(queryFn = dbQuery) {
+  const res = await queryFn("SELECT id, name, count, commission, status FROM mlm_levels ORDER BY count ASC, id ASC");
+  const rows = res?.[0]?.length > 0 ? res[0] : DEFAULT_MLM_LEVELS;
+  const levelRateMap = new Map();
+  let maxDepth = 0;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    const lvlNum = Number(row.count || row.id || i + 1);
+    const isActive = Number(row.status ?? 1) === 1;
+    const rate = isActive ? Number(row.commission || 0) : 0;
+    levelRateMap.set(lvlNum, rate);
+    if (lvlNum > maxDepth) maxDepth = lvlNum;
+  }
+  return {
+    mlmRows: rows,
+    mlmLevels: levelRateMap,
+    maxDepth: Math.max(1, maxDepth || rows.length),
+  };
+}
+
 /**
  * Execute DB query with safe handling for sandboxed test environments
  */
@@ -382,10 +402,8 @@ async function getSubordinateData({ userId, tier = 0, createdAt, searchUid }) {
     };
   }
 
-  // Get MLM levels
-  const mlmRes = await dbQuery("SELECT * FROM mlm_levels ORDER BY count ASC, id ASC");
-  const mlmRows = mlmRes?.[0] || DEFAULT_MLM_LEVELS;
-  const mlmLevels = new Map(mlmRows.map((m) => [Number(m.count || m.id), Number(m.commission || 0)]));
+  // Get MLM levels dynamically from mlm_levels table
+  const { mlmLevels } = await loadDynamicMlmLevels();
 
   const placeholders = subordinateIds.map(() => "?").join(",");
 
@@ -447,16 +465,7 @@ async function getSubordinateData({ userId, tier = 0, createdAt, searchUid }) {
     const firstDepositAmt = Number(record.total_first_deposit_amount || 0);
     const userLevel = levelMap.get(record.id) || 1;
 
-    let commissionPercent = 0;
-    if (mlmLevels.has(userLevel)) {
-      commissionPercent = mlmLevels.get(userLevel);
-    } else {
-      if (userLevel === 1) commissionPercent = 0.6;
-      else if (userLevel === 2) commissionPercent = 0.18;
-      else if (userLevel === 3) commissionPercent = 0.054;
-      else if (userLevel === 4) commissionPercent = 0.016;
-      else commissionPercent = 0.0048;
-    }
+    const commissionPercent = mlmLevels.has(userLevel) ? mlmLevels.get(userLevel) : 0;
 
     const commission = (betAmount * commissionPercent) / 100;
 
@@ -509,13 +518,11 @@ async function calculateTurnoverCommissions() {
     return { status: 400, message: "No referral users found." };
   }
 
-  const mlmRes = await dbQuery("SELECT * FROM mlm_levels ORDER BY count ASC, id ASC");
-  const mlmRows = mlmRes?.[0] || DEFAULT_MLM_LEVELS;
-  const mlmLevels = new Map(mlmRows.map((m) => [Number(m.count || m.id), Number(m.commission || 0)]));
+  const { mlmLevels, maxDepth } = await loadDynamicMlmLevels();
 
   for (const refUser of referralUsers) {
     const userId = refUser.id;
-    const subordinates = await getAllSubordinates(userId, 5);
+    const subordinates = await getAllSubordinates(userId, maxDepth);
     if (!subordinates || subordinates.length === 0) continue;
 
     const subIds = subordinates.map((s) => s.id);
@@ -540,7 +547,7 @@ async function calculateTurnoverCommissions() {
       if (betAmt <= 0) continue;
 
       const lvl = levelMap.get(b.userid) || 1;
-      const rate = mlmLevels.get(lvl) ?? 0.6;
+      const rate = mlmLevels.get(lvl) ?? 0;
       const comm = (betAmt * rate) / 100;
 
       totalCommission += comm;
@@ -745,8 +752,7 @@ async function getLevelUsersByRefId(userId, poolOverride = null) {
   );
   const userData = usersRes?.[0] || [];
 
-  const levelsRes = await runQuery("SELECT id, name, count, commission, status FROM mlm_levels ORDER BY id ASC");
-  const mlmLevelData = levelsRes?.[0]?.length > 0 ? levelsRes[0] : DEFAULT_MLM_LEVELS;
+  const { mlmRows: mlmLevelData } = await loadDynamicMlmLevels(runQuery);
 
   const alldata = {};
   let lastLevelName = mlmLevelData[mlmLevelData.length - 1]?.name || "Tier 6";
@@ -754,7 +760,7 @@ async function getLevelUsersByRefId(userId, poolOverride = null) {
   for (let idx = 0; idx < mlmLevelData.length; idx += 1) {
     const mlmLevel = mlmLevelData[idx];
     const name = mlmLevel.name;
-    const commission = Number(mlmLevel.commission || 0);
+    const commission = Number(mlmLevel.status ?? 1) === 1 ? Number(mlmLevel.commission || 0) : 0;
     const parentIds = idx === 0
       ? [numericId]
       : (alldata[mlmLevelData[idx - 1].name] || []).map((item) => item.user_id);
@@ -1014,8 +1020,7 @@ async function distributeCommissions(poolOverride = null) {
   );
   const userData = usersRes?.[0] || [];
 
-  const levelsRes = await runQuery("SELECT id, name, count, commission, status FROM mlm_levels ORDER BY id ASC");
-  const mlmLevelData = levelsRes?.[0]?.length > 0 ? levelsRes[0] : DEFAULT_MLM_LEVELS;
+  const { mlmRows: mlmLevelData } = await loadDynamicMlmLevels(runQuery);
 
   let totalDistributed = 0;
   let distributedCount = 0;
@@ -1030,7 +1035,7 @@ async function distributeCommissions(poolOverride = null) {
     for (let idx = 0; idx < mlmLevelData.length; idx += 1) {
       const mlmLevel = mlmLevelData[idx];
       const name = mlmLevel.name;
-      const rate = Number(mlmLevel.commission || 0);
+      const rate = Number(mlmLevel.status ?? 1) === 1 ? Number(mlmLevel.commission || 0) : 0;
       const parentIds = idx === 0
         ? [uid]
         : (allData[mlmLevelData[idx - 1].name] || []).map((x) => x.user_id);

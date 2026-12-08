@@ -19,9 +19,12 @@ let activeInstance = null;
 
 function createSevenUpDownSocket(io, { service = new SevenUpDownService(), autoStart = true } = {}) {
   let timer = null;
+  let stopped = false;
   let elapsedInCycle = 0;
   let currentRoundNo = Date.now();
   let lastResult = null;
+  let settlingPromise = null;
+  let nextTickAtMs = Date.now() + 1000;
   let percentages = {
     seven_down: 41.67,
     seven_lucky: 16.67,
@@ -73,6 +76,7 @@ function createSevenUpDownSocket(io, { service = new SevenUpDownService(), autoS
       multipliers: { seven_down: 2, seven_lucky: 5, seven_up: 2 },
       percentages,
       activePlayers: clients.size,
+      serverTimeMs: Date.now(),
       timestamp: new Date().toISOString(),
     };
   }
@@ -90,31 +94,37 @@ function createSevenUpDownSocket(io, { service = new SevenUpDownService(), autoS
   }
 
   async function settleCurrentRound() {
-    try {
-      const settled = await service.settleRound(SEVEN_UP_DOWN_GAME_ID);
-      lastResult = {
-        dice: settled.dice,
-        dice_1: settled.dice_1,
-        dice_2: settled.dice_2,
-        total: settled.diceTotal,
-        resultNumber: settled.resultNumber,
-        outcome: settled.resultOutcome || selectionOutcome(settled.resultNumber),
-        images: settled.images || [],
-      };
-      if (settled.gameNo) currentRoundNo = settled.gameNo;
-      percentages = await service.getWinningPercentages();
-    } catch {
-      const rolled = rollTwoRandomDice();
-      lastResult = {
-        dice: rolled.dice,
-        dice_1: rolled.dice_1,
-        dice_2: rolled.dice_2,
-        total: rolled.total,
-        resultNumber: rolled.resultNumber,
-        outcome: rolled.outcome,
-        images: rolled.images,
-      };
-    }
+    if (settlingPromise) return settlingPromise;
+    settlingPromise = (async () => {
+      try {
+        const settled = await service.settleRound(SEVEN_UP_DOWN_GAME_ID);
+        lastResult = {
+          dice: settled.dice,
+          dice_1: settled.dice_1,
+          dice_2: settled.dice_2,
+          total: settled.diceTotal,
+          resultNumber: settled.resultNumber,
+          outcome: settled.resultOutcome || selectionOutcome(settled.resultNumber),
+          images: settled.images || [],
+        };
+        if (settled.gameNo) currentRoundNo = settled.gameNo;
+        percentages = await service.getWinningPercentages();
+      } catch {
+        const rolled = rollTwoRandomDice();
+        lastResult = {
+          dice: rolled.dice,
+          dice_1: rolled.dice_1,
+          dice_2: rolled.dice_2,
+          total: rolled.total,
+          resultNumber: rolled.resultNumber,
+          outcome: rolled.outcome,
+          images: rolled.images,
+        };
+      } finally {
+        settlingPromise = null;
+      }
+    })();
+    return settlingPromise;
   }
 
   async function tick() {
@@ -122,10 +132,51 @@ function createSevenUpDownSocket(io, { service = new SevenUpDownService(), autoS
     if (elapsedInCycle === 0) {
       lastResult = null;
       currentRoundNo = Number(currentRoundNo) + 1;
-    } else if (elapsedInCycle === PLACE_BETS_SEC + BETS_CLOSED_SEC) {
-      await settleCurrentRound();
+    } else if (autoStart && elapsedInCycle === PLACE_BETS_SEC + BETS_CLOSED_SEC - 1 && !lastResult) {
+      // Pre-settle non-blocking 1s before RESULT so the RESULT tick emits with zero DB lag
+      settleCurrentRound().catch(() => {});
+    } else if (elapsedInCycle === PLACE_BETS_SEC + BETS_CLOSED_SEC && !lastResult) {
+      if (autoStart) {
+        if (!settlingPromise) settleCurrentRound().catch(() => {});
+        if (!lastResult) {
+          const rolled = rollTwoRandomDice();
+          lastResult = {
+            dice: rolled.dice,
+            dice_1: rolled.dice_1,
+            dice_2: rolled.dice_2,
+            total: rolled.total,
+            resultNumber: rolled.resultNumber,
+            outcome: rolled.outcome,
+            images: rolled.images,
+          };
+        }
+      } else {
+        await settleCurrentRound();
+      }
     }
     emitState();
+  }
+
+  function scheduleNextTick() {
+    if (stopped) return;
+    const now = Date.now();
+    // Keep 1s cadence locked to wall-clock without drift
+    if (nextTickAtMs < now - 2000) {
+      nextTickAtMs = now + 1000;
+    }
+    const delay = Math.max(10, nextTickAtMs - now);
+    timer = setTimeout(() => {
+      if (stopped) return;
+      nextTickAtMs += 1000;
+      tick()
+        .catch((err) => {
+          console.error("[SevenUpDownSocket] Tick error:", err.message);
+        })
+        .finally(() => {
+          scheduleNextTick();
+        });
+    }, delay);
+    if (typeof timer.unref === "function") timer.unref();
   }
 
   function bindNamespace(nsp) {
@@ -154,12 +205,8 @@ function createSevenUpDownSocket(io, { service = new SevenUpDownService(), autoS
   }
 
   if (autoStart) {
-    timer = setInterval(() => {
-      tick().catch((err) => {
-        console.error("[SevenUpDownSocket] Tick error:", err.message);
-      });
-    }, 1000);
-    if (typeof timer.unref === "function") timer.unref();
+    nextTickAtMs = Date.now() + 1000;
+    scheduleNextTick();
   }
 
   const instance = {
@@ -168,8 +215,9 @@ function createSevenUpDownSocket(io, { service = new SevenUpDownService(), autoS
     getState: buildStatePayload,
     tick,
     stop() {
+      stopped = true;
       if (timer) {
-        clearInterval(timer);
+        clearTimeout(timer);
         timer = null;
       }
     },

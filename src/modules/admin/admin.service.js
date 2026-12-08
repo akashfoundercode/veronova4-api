@@ -4091,8 +4091,62 @@ class AdminService {
     const pool = this.poolProvider();
     await ensureMlmLevelsTable(pool);
 
+    if (Array.isArray(data.levels)) {
+      const updatedLevels = [];
+      for (const item of data.levels) {
+        const res = await this.saveMlmLevel(item);
+        if (res?.data) updatedLevels.push(res.data);
+      }
+      return {
+        success: true,
+        message: "MLM levels updated successfully",
+        data: updatedLevels,
+      };
+    }
+
+    const rawCommission =
+      data.commission ?? data.percentage ?? data.commission_percent ?? data.rate;
+    const parseCommission = (val) => {
+      if (val === undefined || val === null || val === "") return undefined;
+      const cleaned = typeof val === "string" ? val.replace(/%/g, "").trim() : val;
+      const parsed = number(cleaned);
+      if (parsed < 0 || parsed > 100) {
+        throw new AppError(400, "INVALID_COMMISSION", "Commission percentage must be between 0 and 100");
+      }
+      return parsed;
+    };
+
     const targetId = Number(data.id ?? data.paramsId);
+    if (String(data.action || "").toLowerCase() === "delete") {
+      return this.deleteMlmLevel(targetId);
+    }
     if (!Number.isInteger(targetId) || targetId <= 0) {
+      if (data.name && (data.count !== undefined || data.level !== undefined)) {
+        const newName = String(data.name).trim();
+        const newCount = Number(data.count ?? data.level);
+        const newComm = parseCommission(rawCommission) ?? 0;
+        const newCashback = data.cashback !== undefined ? number(data.cashback) : 0;
+        const newStatus = data.status !== undefined ? (Number(data.status) === 1 ? 1 : 0) : 1;
+        const [ins] = await pool.execute(
+          `INSERT INTO mlm_levels (name, count, commission, cashback, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+          [newName, newCount, newComm, newCashback, newStatus],
+        );
+        return {
+          success: true,
+          message: "MLM level created successfully",
+          data: {
+            id: Number(ins.insertId),
+            name: newName,
+            count: newCount,
+            level: newCount,
+            commission: newComm,
+            commission_percent: `${newComm}%`,
+            status: newStatus,
+            status_label: newStatus === 1 ? "Active" : "Inactive",
+          },
+        };
+      }
       throw new AppError(400, "INVALID_MLM_LEVEL_ID", "Valid MLM level ID is required");
     }
 
@@ -4106,16 +4160,27 @@ class AdminService {
 
     const cur = existing[0];
     const newName = data.name !== undefined ? String(data.name).trim() : cur.name;
-    const newComm = data.commission !== undefined ? number(data.commission) : cur.commission;
+    const parsedComm = parseCommission(rawCommission);
+    const newComm = parsedComm !== undefined ? parsedComm : cur.commission;
     const newCashback = data.cashback !== undefined ? number(data.cashback) : cur.cashback;
     const newStatus = data.status !== undefined ? (Number(data.status) === 1 ? 1 : 0) : cur.status;
+    const hasCount = data.count !== undefined || data.level !== undefined;
 
-    await pool.execute(
-      `UPDATE mlm_levels
-       SET name = ?, commission = ?, cashback = ?, status = ?, updated_at = CURRENT_TIMESTAMP
-       WHERE id = ?`,
-      [newName, newComm, newCashback, newStatus, targetId],
-    );
+    if (hasCount) {
+      await pool.execute(
+        `UPDATE mlm_levels
+         SET name = ?, commission = ?, cashback = ?, status = ?, count = ?, updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        [newName, newComm, newCashback, newStatus, Number(data.count ?? data.level), targetId],
+      );
+    } else {
+      await pool.execute(
+        `UPDATE mlm_levels
+         SET name = ?, commission = ?, cashback = ?, status = ?, updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        [newName, newComm, newCashback, newStatus, targetId],
+      );
+    }
 
     const [updated] = await pool.execute(
       "SELECT * FROM mlm_levels WHERE id = ? LIMIT 1",
@@ -4135,6 +4200,31 @@ class AdminService {
         status: Number(updated[0].status),
         status_label: Number(updated[0].status) === 1 ? "Active" : "Inactive",
       },
+    };
+  }
+
+  async deleteMlmLevel(id) {
+    const pool = this.poolProvider();
+    await ensureMlmLevelsTable(pool);
+
+    const targetId = Number(id);
+    if (!Number.isInteger(targetId) || targetId <= 0) {
+      throw new AppError(400, "INVALID_MLM_LEVEL_ID", "Valid MLM level ID is required");
+    }
+
+    const [existing] = await pool.execute(
+      "SELECT id FROM mlm_levels WHERE id = ? LIMIT 1",
+      [targetId],
+    );
+    if (existing.length === 0) {
+      throw new AppError(404, "MLM_LEVEL_NOT_FOUND", "MLM level configuration not found");
+    }
+
+    await pool.execute("DELETE FROM mlm_levels WHERE id = ?", [targetId]);
+    return {
+      success: true,
+      message: "MLM level deleted successfully",
+      data: { id: targetId },
     };
   }
 

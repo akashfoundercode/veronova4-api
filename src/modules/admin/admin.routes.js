@@ -108,9 +108,12 @@ router.get("/admin/today-logins", authenticate, requireAdmin, (req, res, next) =
 });
 router.get("/admin/login-user-ip", authenticate, requireAdmin, controller.getLoginHistory);
 
-// MLM Levels (GET with optional userId / user_id, POST to update config)
+// MLM Levels (GET, POST add/update, PUT/PATCH update, DELETE)
 router.get(API_ROUTES.admin.mlmLevels, authenticate, requireAdmin, controller.getMlmLevels);
 router.post(API_ROUTES.admin.mlmLevels, authenticate, requireAdmin, controller.saveMlmLevel);
+router.put("/admin/mlm-levels/:id", authenticate, requireAdmin, controller.saveMlmLevel);
+router.patch("/admin/mlm-levels/:id", authenticate, requireAdmin, controller.saveMlmLevel);
+router.delete("/admin/mlm-levels/:id", authenticate, requireAdmin, controller.deleteMlmLevel);
 router.get(API_ROUTES.admin.mlmLevelUser, authenticate, requireAdmin, controller.getMlmLevels);
 
 // Salary Management & Records (GET with search / user_id, pagination & POST to issue salary)
