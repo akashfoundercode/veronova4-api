@@ -77,6 +77,8 @@ function createSevenUpDownSocket(io, { service = new SevenUpDownService(), autoS
       result: showResult ? lastResult.resultNumber : null,
       result_outcome: showResult ? lastResult.outcome : null,
       images: showResult ? lastResult.images : [],
+      forced_winner: forcedWinnerNumber ? selectionOutcome(forcedWinnerNumber) : null,
+      forced_winner_number: forcedWinnerNumber,
       multipliers: { seven_down: 2, seven_lucky: 5, seven_up: 2 },
       percentages,
       activePlayers: clients.size,
@@ -161,6 +163,7 @@ function createSevenUpDownSocket(io, { service = new SevenUpDownService(), autoS
     } catch {
       // In-memory forcedWinnerNumber still guarantees winner on settle
     }
+    emitState();
     return {
       success: true,
       message: `Forced winner set to ${selectionOutcome(num)}`,
