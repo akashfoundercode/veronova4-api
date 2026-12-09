@@ -25,7 +25,8 @@ function createSevenUpDownSocket(io, { service = new SevenUpDownService(), autoS
   let stopped = false;
   let elapsedInCycle = 0;
   let currentRoundNo = Date.now();
-  let lastResult = null;
+  let lastResult = rollTwoRandomDice();
+  let settledThisCycle = false;
   let forcedWinnerNumber = null;
   let settlingPromise = null;
   let nextTickAtMs = Date.now() + 1000;
@@ -58,7 +59,6 @@ function createSevenUpDownSocket(io, { service = new SevenUpDownService(), autoS
 
   function buildStatePayload() {
     const { phase, timeRemainingSec } = getPhaseAndRemaining(elapsedInCycle);
-    const showResult = phase === "RESULT" && lastResult;
     return {
       game_id: SEVEN_UP_DOWN_GAME_ID,
       games_no: String(currentRoundNo),
@@ -70,13 +70,13 @@ function createSevenUpDownSocket(io, { service = new SevenUpDownService(), autoS
         betsClosed: BETS_CLOSED_SEC,
         result: RESULT_SEC,
       },
-      dice: showResult ? lastResult.dice : null,
-      dice_1: showResult ? lastResult.dice_1 : null,
-      dice_2: showResult ? lastResult.dice_2 : null,
-      dice_total: showResult ? lastResult.total : null,
-      result: showResult ? lastResult.resultNumber : null,
-      result_outcome: showResult ? lastResult.outcome : null,
-      images: showResult ? lastResult.images : [],
+      dice: lastResult.dice,
+      dice_1: lastResult.dice_1,
+      dice_2: lastResult.dice_2,
+      dice_total: lastResult.total,
+      result: lastResult.resultNumber,
+      result_outcome: lastResult.outcome,
+      images: lastResult.images,
       forced_winner: forcedWinnerNumber ? selectionOutcome(forcedWinnerNumber) : null,
       forced_winner_number: forcedWinnerNumber,
       multipliers: { seven_down: 2, seven_lucky: 5, seven_up: 2 },
@@ -204,18 +204,18 @@ function createSevenUpDownSocket(io, { service = new SevenUpDownService(), autoS
   async function tick() {
     elapsedInCycle = (elapsedInCycle + 1) % CYCLE_SEC;
     if (elapsedInCycle === 0) {
-      lastResult = null;
+      settledThisCycle = false;
       currentRoundNo = Number(currentRoundNo) + 1;
-    } else if (autoStart && elapsedInCycle === PLACE_BETS_SEC + BETS_CLOSED_SEC - 1 && !lastResult) {
+    } else if (autoStart && elapsedInCycle === PLACE_BETS_SEC + BETS_CLOSED_SEC - 1 && !settledThisCycle) {
       // Pre-settle non-blocking 1s before RESULT so the RESULT tick emits with zero DB lag
+      settledThisCycle = true;
       settleCurrentRound().catch(() => {});
-    } else if (elapsedInCycle === PLACE_BETS_SEC + BETS_CLOSED_SEC && !lastResult) {
+    } else if (elapsedInCycle === PLACE_BETS_SEC + BETS_CLOSED_SEC && !settledThisCycle) {
+      settledThisCycle = true;
       if (autoStart) {
         if (!settlingPromise) settleCurrentRound().catch(() => {});
-        if (!lastResult) {
-          lastResult = fallbackRollOrForced(forcedWinnerNumber);
-          forcedWinnerNumber = null;
-        }
+        lastResult = fallbackRollOrForced(forcedWinnerNumber);
+        forcedWinnerNumber = null;
       } else {
         await settleCurrentRound();
       }
