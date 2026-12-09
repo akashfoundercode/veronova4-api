@@ -218,36 +218,61 @@ class SevenUpDownService {
     const offset = Number(options.offset ?? 0);
     const pool = this.poolProvider();
 
-    const where = ["b.userid = ?", "b.game_id = ?"];
-    const params = [uid, SEVEN_UP_DOWN_GAME_ID];
-    if (options.from_date) {
-      where.push("b.created_at >= ?");
-      params.push(options.from_date);
-    }
-    if (options.to_date) {
-      where.push("b.created_at <= ?");
-      params.push(options.to_date);
-    }
-    const whereSql = where.join(" AND ");
+    const buildQuery = (useBothUserCols) => {
+      const where = [useBothUserCols ? "(b.userid = ? OR b.user_id = ?)" : "b.userid = ?", "b.game_id = ?"];
+      const params = useBothUserCols ? [uid, uid, SEVEN_UP_DOWN_GAME_ID] : [uid, SEVEN_UP_DOWN_GAME_ID];
+      if (options.from_date) {
+        where.push("b.created_at >= ?");
+        params.push(options.from_date);
+      }
+      if (options.to_date) {
+        where.push("b.created_at <= ?");
+        params.push(options.to_date);
+      }
+      return { whereSql: where.join(" AND "), params };
+    };
 
-    const [rows] = await pool.execute(
-      `SELECT b.*,
-              br.number AS result_number,
-              br.json AS result_json,
-              br.random_card AS result_total
-       FROM bets b
-       LEFT JOIN bet_results br
-         ON br.game_id = b.game_id AND br.games_no = b.games_no
-       WHERE ${whereSql}
-       ORDER BY b.id DESC
-       LIMIT ? OFFSET ?`,
-      [...params, limit, offset],
-    );
-
-    const [countRows] = await pool.execute(
-      `SELECT COUNT(*) AS total FROM bets b WHERE ${whereSql}`,
-      params,
-    );
+    let rows;
+    let countRows;
+    try {
+      const q = buildQuery(true);
+      [rows] = await pool.execute(
+        `SELECT b.*,
+                br.number AS result_number,
+                br.json AS result_json,
+                br.random_card AS result_total
+         FROM bets b
+         LEFT JOIN bet_results br
+           ON br.game_id = b.game_id AND br.games_no = b.games_no
+         WHERE ${q.whereSql}
+         ORDER BY b.id DESC
+         LIMIT ? OFFSET ?`,
+        [...q.params, limit, offset],
+      );
+      [countRows] = await pool.execute(
+        `SELECT COUNT(*) AS total FROM bets b WHERE ${q.whereSql}`,
+        q.params,
+      );
+    } catch {
+      const q = buildQuery(false);
+      [rows] = await pool.execute(
+        `SELECT b.*,
+                br.number AS result_number,
+                br.json AS result_json,
+                br.random_card AS result_total
+         FROM bets b
+         LEFT JOIN bet_results br
+           ON br.game_id = b.game_id AND br.games_no = b.games_no
+         WHERE ${q.whereSql}
+         ORDER BY b.id DESC
+         LIMIT ? OFFSET ?`,
+        [...q.params, limit, offset],
+      );
+      [countRows] = await pool.execute(
+        `SELECT COUNT(*) AS total FROM bets b WHERE ${q.whereSql}`,
+        q.params,
+      );
+    }
 
     const formatted = rows.map((r) => {
       const diceInfo = extractDiceFromJson(r.result_json, r.result_total ?? r.win_number);

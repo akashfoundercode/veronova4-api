@@ -181,3 +181,50 @@ test("SevenUpDownService.cancelBet refunds wallet and getBetHistory includes 2 d
   const pct = await svc.getWinningPercentages();
   assert.deepEqual(pct, { seven_down: 40, seven_lucky: 20, seven_up: 40, sample_size: 10 });
 });
+
+test("SevenUpDownSocket force winner guarantees 7down, 7lucky, or 7up wins on settle", async () => {
+  const fakeIo = {
+    on() {},
+    of() { return { on() {} }; },
+    to() { return { emit() {} }; },
+  };
+  let capturedForced = null;
+  const fakeService = {
+    async addAdminResult(opts) {
+      capturedForced = opts.card_number;
+      return true;
+    },
+    async settleRound(_gid, opts = {}) {
+      const resNum = opts.forcedResult;
+      const diceRes = makeDiceResult(resNum);
+      return {
+        gameId: 15,
+        gameNo: "2001",
+        resultNumber: resNum,
+        resultOutcome: resNum === 1 ? "7down" : resNum === 2 ? "7lucky" : "7up",
+        dice: diceRes.dice,
+        dice_1: diceRes.dice[0],
+        dice_2: diceRes.dice[1],
+        diceTotal: diceRes.total,
+        images: diceRes.images,
+      };
+    },
+    async getWinningPercentages() {
+      return { seven_down: 40, seven_lucky: 20, seven_up: 40, sample_size: 10 };
+    },
+  };
+
+  const sock = createSevenUpDownSocket(fakeIo, { service: fakeService, autoStart: false });
+  const forcedRes = await sock.setForcedWinner("7lucky");
+  assert.equal(forcedRes.success, true);
+  assert.equal(forcedRes.result_number, 2);
+  assert.equal(capturedForced, 2);
+
+  for (let i = 0; i < 25; i += 1) await sock.tick();
+  const state = sock.getState();
+  assert.equal(state.phase, "RESULT");
+  assert.equal(state.result, 2);
+  assert.equal(state.result_outcome, "7lucky");
+  assert.equal(state.dice_total, 7);
+  sock.stop();
+});

@@ -3,11 +3,14 @@
 const {
   SEVEN_UP_DOWN_GAME_ID,
   SevenUpDownService,
+  makeDiceResult,
   rollTwoRandomDice,
+  normalizeSelection,
   selectionOutcome,
 } = require("./sevenUpDown.service");
 
 const EVENT_NAME = "seven_up_down:state";
+const FORCE_WINNER_EVENT = "seven_up_down:force_winner";
 const ROOM_NAME = "seven_up_down";
 
 const PLACE_BETS_SEC = 20;
@@ -23,6 +26,7 @@ function createSevenUpDownSocket(io, { service = new SevenUpDownService(), autoS
   let elapsedInCycle = 0;
   let currentRoundNo = Date.now();
   let lastResult = null;
+  let forcedWinnerNumber = null;
   let settlingPromise = null;
   let nextTickAtMs = Date.now() + 1000;
   let percentages = {
@@ -93,11 +97,68 @@ function createSevenUpDownSocket(io, { service = new SevenUpDownService(), autoS
     return payload;
   }
 
+  function fallbackRollOrForced(forced) {
+    if (forced && [1, 2, 3].includes(Number(forced))) {
+      const diceRes = makeDiceResult(Number(forced));
+      return {
+        dice: diceRes.dice,
+        dice_1: diceRes.dice[0],
+        dice_2: diceRes.dice[1],
+        total: diceRes.total,
+        resultNumber: Number(forced),
+        outcome: selectionOutcome(Number(forced)),
+        images: diceRes.images,
+      };
+    }
+    const rolled = rollTwoRandomDice();
+    return {
+      dice: rolled.dice,
+      dice_1: rolled.dice_1,
+      dice_2: rolled.dice_2,
+      total: rolled.total,
+      resultNumber: rolled.resultNumber,
+      outcome: rolled.outcome,
+      images: rolled.images,
+    };
+  }
+
+  async function setForcedWinner(rawWinner) {
+    const num = normalizeSelection(rawWinner);
+    if (!num) {
+      return {
+        success: false,
+        message: "Invalid winner. Use 7down (1), 7lucky (2), or 7up (3).",
+      };
+    }
+    forcedWinnerNumber = num;
+    try {
+      if (typeof service.addAdminResult === "function") {
+        await service.addAdminResult({
+          gameid: SEVEN_UP_DOWN_GAME_ID,
+          period_num: String(currentRoundNo),
+          card_number: num,
+        });
+      }
+    } catch {
+      // In-memory forcedWinnerNumber still guarantees winner on settle
+    }
+    return {
+      success: true,
+      message: `Forced winner set to ${selectionOutcome(num)}`,
+      games_no: String(currentRoundNo),
+      result_number: num,
+      forced_winner: selectionOutcome(num),
+    };
+  }
+
   async function settleCurrentRound() {
     if (settlingPromise) return settlingPromise;
+    const forcedForRound = forcedWinnerNumber;
+    forcedWinnerNumber = null;
     settlingPromise = (async () => {
       try {
-        const settled = await service.settleRound(SEVEN_UP_DOWN_GAME_ID);
+        const settleOptions = forcedForRound ? { forcedResult: forcedForRound } : {};
+        const settled = await service.settleRound(SEVEN_UP_DOWN_GAME_ID, settleOptions);
         lastResult = {
           dice: settled.dice,
           dice_1: settled.dice_1,
@@ -110,16 +171,7 @@ function createSevenUpDownSocket(io, { service = new SevenUpDownService(), autoS
         if (settled.gameNo) currentRoundNo = settled.gameNo;
         percentages = await service.getWinningPercentages();
       } catch {
-        const rolled = rollTwoRandomDice();
-        lastResult = {
-          dice: rolled.dice,
-          dice_1: rolled.dice_1,
-          dice_2: rolled.dice_2,
-          total: rolled.total,
-          resultNumber: rolled.resultNumber,
-          outcome: rolled.outcome,
-          images: rolled.images,
-        };
+        lastResult = fallbackRollOrForced(forcedForRound);
       } finally {
         settlingPromise = null;
       }
@@ -139,16 +191,8 @@ function createSevenUpDownSocket(io, { service = new SevenUpDownService(), autoS
       if (autoStart) {
         if (!settlingPromise) settleCurrentRound().catch(() => {});
         if (!lastResult) {
-          const rolled = rollTwoRandomDice();
-          lastResult = {
-            dice: rolled.dice,
-            dice_1: rolled.dice_1,
-            dice_2: rolled.dice_2,
-            total: rolled.total,
-            resultNumber: rolled.resultNumber,
-            outcome: rolled.outcome,
-            images: rolled.images,
-          };
+          lastResult = fallbackRollOrForced(forcedWinnerNumber);
+          forcedWinnerNumber = null;
         }
       } else {
         await settleCurrentRound();
@@ -186,7 +230,24 @@ function createSevenUpDownSocket(io, { service = new SevenUpDownService(), autoS
       if (typeof socket.join === "function") socket.join(ROOM_NAME);
       emitState(socket);
 
-      socket.on(EVENT_NAME, (_data, cb) => {
+      const handleForceWinner = async (data, cb) => {
+        const raw =
+          data && typeof data === "object"
+            ? data.winner ?? data.result ?? data.choice ?? data.number ?? data.card_number
+            : data;
+        const result = await setForcedWinner(raw);
+        if (typeof cb === "function") cb(result);
+        socket.emit(FORCE_WINNER_EVENT, result);
+      };
+
+      socket.on(FORCE_WINNER_EVENT, handleForceWinner);
+
+      socket.on(EVENT_NAME, async (data, cb) => {
+        if (data && typeof data === "object" && (data.action === "force_winner" || data.winner !== undefined || data.force_winner !== undefined)) {
+          const res = await setForcedWinner(data.winner ?? data.force_winner ?? data.result ?? data.number);
+          if (typeof cb === "function") cb(res);
+          return;
+        }
         const state = emitState(socket);
         if (typeof cb === "function") cb(state);
       });
@@ -211,8 +272,10 @@ function createSevenUpDownSocket(io, { service = new SevenUpDownService(), autoS
 
   const instance = {
     EVENT_NAME,
+    FORCE_WINNER_EVENT,
     ROOM_NAME,
     getState: buildStatePayload,
+    setForcedWinner,
     tick,
     stop() {
       stopped = true;
@@ -232,6 +295,7 @@ function getSevenUpDownSocketState() {
 
 module.exports = {
   EVENT_NAME,
+  FORCE_WINNER_EVENT,
   ROOM_NAME,
   PLACE_BETS_SEC,
   BETS_CLOSED_SEC,
