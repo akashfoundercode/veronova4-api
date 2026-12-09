@@ -122,8 +122,27 @@ function createSevenUpDownSocket(io, { service = new SevenUpDownService(), autoS
     };
   }
 
+  function parseSocketPayload(input) {
+    if (typeof input === "string") {
+      const trimmed = input.trim();
+      if (trimmed.startsWith("{")) {
+        try {
+          return JSON.parse(trimmed);
+        } catch {
+          return input;
+        }
+      }
+    }
+    return input;
+  }
+
   async function setForcedWinner(rawWinner) {
-    const num = normalizeSelection(rawWinner);
+    const parsed = parseSocketPayload(rawWinner);
+    const extracted =
+      parsed && typeof parsed === "object"
+        ? parsed.winner ?? parsed.force_winner ?? parsed.result ?? parsed.choice ?? parsed.number ?? parsed.card_number
+        : parsed;
+    const num = normalizeSelection(extracted);
     if (!num) {
       return {
         success: false,
@@ -231,11 +250,7 @@ function createSevenUpDownSocket(io, { service = new SevenUpDownService(), autoS
       emitState(socket);
 
       const handleForceWinner = async (data, cb) => {
-        const raw =
-          data && typeof data === "object"
-            ? data.winner ?? data.result ?? data.choice ?? data.number ?? data.card_number
-            : data;
-        const result = await setForcedWinner(raw);
+        const result = await setForcedWinner(data);
         if (typeof cb === "function") cb(result);
         socket.emit(FORCE_WINNER_EVENT, result);
       };
@@ -243,8 +258,9 @@ function createSevenUpDownSocket(io, { service = new SevenUpDownService(), autoS
       socket.on(FORCE_WINNER_EVENT, handleForceWinner);
 
       socket.on(EVENT_NAME, async (data, cb) => {
-        if (data && typeof data === "object" && (data.action === "force_winner" || data.winner !== undefined || data.force_winner !== undefined)) {
-          const res = await setForcedWinner(data.winner ?? data.force_winner ?? data.result ?? data.number);
+        const parsed = parseSocketPayload(data);
+        if (parsed && typeof parsed === "object" && (parsed.action === "force_winner" || parsed.winner !== undefined || parsed.force_winner !== undefined)) {
+          const res = await setForcedWinner(parsed);
           if (typeof cb === "function") cb(res);
           return;
         }

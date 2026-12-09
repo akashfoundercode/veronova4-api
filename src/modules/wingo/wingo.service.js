@@ -728,20 +728,36 @@ class WingoService {
           (insertErr.code === "ER_DUP_ENTRY" ||
             String(insertErr.message || "").includes("Duplicate entry"));
         if (isDuplicateKey) {
-          const [maxRows] = await connection.execute(
-            "SELECT COALESCE(MAX(id), 0) + 1 AS next_id FROM bet_results",
-          );
-          const nextId = Number(maxRows[0]?.next_id || 1);
           const fallbackSql = insertResultSql
             .replace(/INSERT INTO bet_results\s*\(/i, "INSERT INTO bet_results (id, ");
           const fallbackValuesSql = insertResultValuesSql.replace(
             "VALUES (",
             "VALUES (?, ",
           );
-          await connection.execute(fallbackSql + fallbackValuesSql, [
-            nextId,
-            ...resultValues,
-          ]);
+          let inserted = false;
+          let lastDupErr = insertErr;
+          for (let attempt = 0; attempt < 5; attempt += 1) {
+            const [maxRows] = await connection.execute(
+              "SELECT COALESCE(MAX(id), 0) + 1 AS next_id FROM bet_results FOR UPDATE",
+            );
+            const nextId = Number(maxRows[0]?.next_id || 1) + attempt;
+            try {
+              await connection.execute(fallbackSql + fallbackValuesSql, [
+                nextId,
+                ...resultValues,
+              ]);
+              inserted = true;
+              break;
+            } catch (retryErr) {
+              const isRetryDup =
+                retryErr &&
+                (retryErr.code === "ER_DUP_ENTRY" ||
+                  String(retryErr.message || "").includes("Duplicate entry"));
+              if (!isRetryDup) throw retryErr;
+              lastDupErr = retryErr;
+            }
+          }
+          if (!inserted) throw lastDupErr;
           try {
             await connection.execute(
               "ALTER TABLE bet_results MODIFY id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT",

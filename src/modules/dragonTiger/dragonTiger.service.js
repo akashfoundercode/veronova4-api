@@ -1132,7 +1132,7 @@ class DragonTigerService {
         );
       } catch (insertErr) {
         if (insertErr && insertErr.code === "ER_DUP_ENTRY") {
-          const [maxRows] = await connection.execute("SELECT COALESCE(MAX(id), 0) + 1 AS next_id FROM bet_results");
+          const [maxRows] = await connection.execute("SELECT COALESCE(MAX(id), 0) + 1 AS next_id FROM bet_results FOR UPDATE");
           const nextId = Number(maxRows?.[0]?.next_id || 1);
           try {
             await connection.execute(

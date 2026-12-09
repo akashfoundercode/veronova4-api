@@ -513,12 +513,29 @@ class SevenUpDownService {
         forcedResult !== undefined || adminResults.length > 0
           ? makeDiceResult(finalResultNumber)
           : diceInfo;
-      await connection.execute(
-        `INSERT INTO bet_results
-          (number, games_no, game_id, status, json, random_card, created_at, updated_at)
-         VALUES (?, ?, ?, 1, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
-        [finalResultNumber, gameNo, SEVEN_UP_DOWN_GAME_ID, JSON.stringify(finalDice.images), finalDice.total],
-      );
+      try {
+        await connection.execute(
+          `INSERT INTO bet_results
+            (number, games_no, game_id, status, json, random_card, created_at, updated_at)
+           VALUES (?, ?, ?, 1, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+          [finalResultNumber, gameNo, SEVEN_UP_DOWN_GAME_ID, JSON.stringify(finalDice.images), finalDice.total],
+        );
+      } catch (insertErr) {
+        if (insertErr && insertErr.code === "ER_DUP_ENTRY") {
+          const [maxRows] = await connection.execute(
+            "SELECT COALESCE(MAX(id), 0) + 1 AS next_id FROM bet_results FOR UPDATE",
+          );
+          const nextId = Number(maxRows?.[0]?.next_id || 1);
+          await connection.execute(
+            `INSERT INTO bet_results
+              (id, number, games_no, game_id, status, json, random_card, created_at, updated_at)
+             VALUES (?, ?, ?, ?, 1, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+            [nextId, finalResultNumber, gameNo, SEVEN_UP_DOWN_GAME_ID, JSON.stringify(finalDice.images), finalDice.total],
+          );
+        } else {
+          throw insertErr;
+        }
+      }
       const [bets] = await connection.execute(
         "SELECT id, userid, amount, number FROM bets WHERE games_no = ? AND game_id = ?",
         [gameNo, SEVEN_UP_DOWN_GAME_ID],
