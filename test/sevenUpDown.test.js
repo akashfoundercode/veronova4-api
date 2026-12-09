@@ -121,12 +121,12 @@ test("SevenUpDownSocket runs 30s cycle (20s PLACE_BETS -> 5s BETS_CLOSED -> 5s R
   sock.stop();
 });
 
-test("SevenUpDownService.cancelBet refunds wallet and getBetHistory includes 2 dice + total + result", async () => {
+test("SevenUpDownService uses dedicated seven_up_down_bets and seven_up_down_results tables for place, cancel, settle, and history", async () => {
   const queries = [];
   const mockPool = {
     async execute(sql, params = []) {
       queries.push({ sql, params });
-      if (sql.includes("FROM bets b")) {
+      if (sql.includes("FROM seven_up_down_bets b")) {
         return [[
           {
             id: 77,
@@ -134,15 +134,18 @@ test("SevenUpDownService.cancelBet refunds wallet and getBetHistory includes 2 d
             game_id: 15,
             games_no: "1001",
             number: 3,
+            bet_choice: "7up",
             amount: 100,
             status: 1,
             result_number: 3,
-            result_json: JSON.stringify(["https://example/4.png", "https://example/6.png"]),
-            result_total: 10,
+            res_outcome: "7up",
+            res_dice_1: 4,
+            res_dice_2: 6,
+            res_dice_total: 10,
           },
         ], []];
       }
-      if (sql.includes("COUNT(*) AS total FROM bets")) {
+      if (sql.includes("COUNT(*) AS total FROM seven_up_down_bets")) {
         return [[{ total: 1 }], []];
       }
       if (sql.includes("GROUP BY number")) {
@@ -155,8 +158,15 @@ test("SevenUpDownService.cancelBet refunds wallet and getBetHistory includes 2 d
         async beginTransaction() {},
         async execute(sql, params = []) {
           queries.push({ sql, params });
-          if (sql.includes("SELECT games_no FROM betlogs")) return [[{ games_no: "1001" }], []];
-          if (sql.includes("FROM bets WHERE")) return [[{ id: 88, amount: 150, games_no: "1001", number: 1 }], []];
+          if (sql.includes("SELECT id, wallet, recharge FROM users")) {
+            return [[{ id: 29, wallet: 500, recharge: 100 }], []];
+          }
+          if (sql.includes("INSERT INTO seven_up_down_bets")) {
+            return [{ insertId: 91 }, []];
+          }
+          if (sql.includes("FROM seven_up_down_bets WHERE")) {
+            return [[{ id: 88, amount: 150, games_no: "1001", number: 1 }], []];
+          }
           return [[], []];
         },
         async commit() {},
@@ -167,9 +177,20 @@ test("SevenUpDownService.cancelBet refunds wallet and getBetHistory includes 2 d
   };
 
   const svc = new SevenUpDownService(() => mockPool);
+  const placed = await svc.placeBets({
+    userid: 29,
+    game_id: 15,
+    games_no: "1001",
+    bets: [{ number: "7up", amount: 100 }],
+  });
+  assert.equal(placed.status, 200);
+  assert.equal(placed.data[0].bet_choice, "7up");
+  assert.ok(queries.some((q) => q.sql.includes("INSERT INTO seven_up_down_bets")));
+
   const cancelRes = await svc.cancelBet({ userid: 29 });
   assert.equal(cancelRes.status, 200);
   assert.equal(cancelRes.refunded_amount, 150);
+  assert.ok(queries.some((q) => q.sql.includes("DELETE FROM seven_up_down_bets")));
   assert.ok(queries.some((q) => q.sql.includes("UPDATE users SET wallet = wallet + ?")));
 
   const histRes = await svc.getBetHistory({ userid: 29, game_id: 15 });

@@ -53,6 +53,7 @@ async function placeSharedBet(req, res) {
     return res.status(200).json(await service.placeBets({
       userid,
       game_id: body.game_id ?? SEVEN_UP_DOWN_GAME_ID,
+      games_no: body.games_no ?? body.period_no ?? liveState?.games_no,
       bets: [{ number: body.number ?? body.choice ?? body.type, amount: body.amount }],
       chargeCommission: true,
     }));

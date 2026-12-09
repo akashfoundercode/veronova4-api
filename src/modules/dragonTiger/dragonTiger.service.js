@@ -107,9 +107,65 @@ function assertBatchGameId(gameId) {
 }
 
 class DragonTigerService {
-  constructor(poolProvider = getPool) {
+  constructor(
+    poolProvider = getPool,
+    { betsTable = "dragon_tiger_bets", resultsTable = "dragon_tiger_results" } = {},
+  ) {
     this.poolProvider = poolProvider;
+    this.betsTable = betsTable;
+    this.resultsTable = resultsTable;
+    this.tablesReady = false;
     this.inMemoryForce = null; // cached admin force { winner, period }
+  }
+
+  async ensureGameTables(connectionOrPool = this.poolProvider()) {
+    if (this.tablesReady) return;
+    try {
+      await connectionOrPool.execute(`
+        CREATE TABLE IF NOT EXISTS ${this.betsTable} (
+          id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+          userid BIGINT NOT NULL,
+          amount DOUBLE(20,2) NOT NULL DEFAULT 0.00,
+          trade_amount DOUBLE(20,2) NOT NULL DEFAULT 0.00,
+          commission DOUBLE(20,2) NOT NULL DEFAULT 0.00,
+          number VARCHAR(200) NOT NULL,
+          win_amount DOUBLE(20,2) NOT NULL DEFAULT 0.00,
+          win_number INT NULL DEFAULT 0,
+          games_no VARCHAR(64) NOT NULL,
+          game_id INT NOT NULL,
+          order_id VARCHAR(100) NULL,
+          status TINYINT NOT NULL DEFAULT 0,
+          illegal_status INT NOT NULL DEFAULT 0,
+          account_type TINYINT NOT NULL DEFAULT 0,
+          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          INDEX idx_user_game (userid, game_id),
+          INDEX idx_round_status (games_no, game_id, status)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+      await connectionOrPool.execute(`
+        CREATE TABLE IF NOT EXISTS ${this.resultsTable} (
+          id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+          number INT NOT NULL,
+          win_number INT NULL,
+          games_no VARCHAR(64) NOT NULL,
+          game_id INT NOT NULL,
+          card_id VARCHAR(100) NULL,
+          card_name VARCHAR(255) NULL,
+          image VARCHAR(255) NULL,
+          multiplier DOUBLE(10,2) NULL DEFAULT 2.00,
+          random_card INT NULL,
+          status TINYINT NOT NULL DEFAULT 1,
+          json TEXT NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          INDEX idx_game_round (game_id, games_no)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+      this.tablesReady = true;
+    } catch {
+      // Allow mock pools without DDL support
+    }
   }
 
   async getGameSerialNo(date = new Date()) {
@@ -201,7 +257,7 @@ class DragonTigerService {
     try {
       // 1. Check last settled round in bet_results
       const [lastResultRows] = await pool.execute(
-        "SELECT games_no FROM bet_results WHERE game_id = ? ORDER BY id DESC LIMIT 1",
+        `SELECT games_no FROM ${this.resultsTable} WHERE game_id = ? ORDER BY id DESC LIMIT 1`,
         [Number(gameId)],
       );
       let lastResultNo = null;
@@ -387,7 +443,7 @@ class DragonTigerService {
     const [rows] = await pool.execute(
       `SELECT b.id, b.userid, b.number, b.amount, b.created_at,
               COALESCE(u.username, u.mobile, CONCAT('User_', b.userid)) AS player_name
-       FROM bets b
+       FROM ${this.betsTable} b
        LEFT JOIN users u ON u.id = b.userid
        WHERE b.game_id = ? AND b.games_no = ? AND b.status = 0
        ORDER BY b.id DESC`,
@@ -471,7 +527,7 @@ class DragonTigerService {
     const pool = this.poolProvider();
     const [rows] = await pool.execute(
       `SELECT id, games_no, number, card_id, json, created_at
-       FROM bet_results
+       FROM ${this.resultsTable}
        WHERE game_id = ?
        ORDER BY CAST(games_no AS UNSIGNED) DESC, id DESC
        LIMIT 120`,
@@ -651,7 +707,7 @@ class DragonTigerService {
         const commission = chargeCommission ? Number((bet.amount * 0.02).toFixed(2)) : 0;
         const tradeAmount = Number((bet.amount - commission).toFixed(2));
         const [insertRes] = await connection.execute(
-          `INSERT INTO bets
+          `INSERT INTO ${this.betsTable}
             (amount, trade_amount, commission, number, games_no, game_id, userid, status, order_id, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
           [bet.amount, tradeAmount, commission, bet.number, period, gameId, Number(userid), orderId],
@@ -688,14 +744,14 @@ class DragonTigerService {
       if (gameId === DRAGON_TIGER_GAME_ID) {
         try {
           const [roundUserBets] = await connection.execute(
-            "SELECT number FROM bets WHERE userid = ? AND game_id = ? AND games_no = ?",
+            `SELECT number FROM ${this.betsTable} WHERE userid = ? AND game_id = ? AND games_no = ?`,
             [Number(userid), gameId, period],
           );
           if (Array.isArray(roundUserBets)) {
             const distinctSides = new Set(roundUserBets.map((b) => Number(b.number)));
             if (distinctSides.has(1) && distinctSides.has(2)) {
               await connection.execute(
-                "UPDATE bets SET illegal_status = 1 WHERE userid = ? AND game_id = ? AND games_no = ?",
+                `UPDATE ${this.betsTable} SET illegal_status = 1 WHERE userid = ? AND game_id = ? AND games_no = ?`,
                 [Number(userid), gameId, period],
               );
               await connection.execute(
@@ -743,7 +799,7 @@ class DragonTigerService {
     const [rows] = await this.poolProvider().execute(
       `SELECT DISTINCT bets.*, game_settings.name AS game_name,
               COALESCE(virtual_games.number, 'N/A') AS win_number
-       FROM bets
+       FROM ${this.betsTable}
        LEFT JOIN game_settings ON game_settings.id = bets.game_id
        LEFT JOIN virtual_games
          ON virtual_games.game_id = bets.game_id AND virtual_games.number = bets.number
@@ -752,7 +808,7 @@ class DragonTigerService {
       [...parameters, offset, limit],
     );
     const [countRows] = await this.poolProvider().execute(
-      "SELECT COUNT(*) AS total_bets FROM bets WHERE userid = ? AND game_id = ?",
+      `SELECT COUNT(*) AS total_bets FROM ${this.betsTable} WHERE userid = ? AND game_id = ?`,
       [userid, gameId],
     );
     return { rows, totalBets: Number(countRows[0]?.total_bets ?? 0) };
@@ -764,7 +820,7 @@ class DragonTigerService {
     const [rows] = await this.poolProvider().execute(
       `SELECT SUM(win_amount) AS total_amount, games_no, game_id AS gameid, win_number AS number,
               CASE WHEN SUM(win_amount) = 0 THEN 'lose' ELSE 'win' END AS result
-       FROM bets
+       FROM ${this.betsTable}
        WHERE games_no = ? AND game_id = ? AND userid = ?
        GROUP BY games_no, game_id, win_number
        LIMIT 1`,
@@ -904,18 +960,18 @@ class DragonTigerService {
     const where = conditions.join(" AND ");
     if (includeAll) {
       const [rows] = await this.poolProvider().execute(
-        `SELECT * FROM bet_results WHERE ${where} ORDER BY id DESC LIMIT ?, ?`,
+        `SELECT * FROM ${this.resultsTable} WHERE ${where} ORDER BY id DESC LIMIT ?, ?`,
         [...parameters, offset, limit],
       );
       return rows;
     }
     const [countRows] = await this.poolProvider().execute(
-      `SELECT COUNT(*) AS total_result FROM bet_results WHERE ${where}`,
+      `SELECT COUNT(*) AS total_result FROM ${this.resultsTable} WHERE ${where}`,
       parameters,
     );
     const [rows] = await this.poolProvider().execute(
       `SELECT id, game_id, games_no, number, json, status, created_at
-       FROM bet_results WHERE ${where} ORDER BY id DESC LIMIT ?, ?`,
+       FROM ${this.resultsTable} WHERE ${where} ORDER BY id DESC LIMIT ?, ?`,
       [...parameters, offset, limit],
     );
     return { data: rows, total_result: Number(countRows[0]?.total_result ?? 0) };
@@ -924,7 +980,7 @@ class DragonTigerService {
   async getLastResult(game_id) {
     assertResultGameId(game_id);
     const [rows] = await this.poolProvider().execute(
-      "SELECT * FROM bet_results WHERE game_id = ? ORDER BY id DESC LIMIT 1",
+      `SELECT * FROM ${this.resultsTable} WHERE game_id = ? ORDER BY id DESC LIMIT 1`,
       [Number(game_id)],
     );
     return rows[0] ?? null;
@@ -962,7 +1018,7 @@ class DragonTigerService {
         }
       }
       const [existing] = await connection.execute(
-        "SELECT id, number, card_id, json, win_number FROM bet_results WHERE game_id = ? AND games_no = ? LIMIT 1",
+        `SELECT id, number, card_id, json, win_number FROM ${this.resultsTable} WHERE game_id = ? AND games_no = ? LIMIT 1`,
         [gameId, gameNo],
       );
       if (existing.length > 0) {
@@ -1050,7 +1106,7 @@ class DragonTigerService {
         // Auto mode: Lowest bet amount wins!
         // Calculate bets in active round
         const [activeBets] = await connection.execute(
-          "SELECT number, amount FROM bets WHERE game_id = ? AND games_no = ? AND status = 0",
+          `SELECT number, amount FROM ${this.betsTable} WHERE game_id = ? AND games_no = ? AND status = 0`,
           [gameId, gameNo],
         );
         let dragonTotal = 0;
@@ -1115,7 +1171,7 @@ class DragonTigerService {
       // Insert into bet_results with full card details
       try {
         await connection.execute(
-          `INSERT INTO bet_results (number, win_number, games_no, game_id, card_id, card_name, image, multiplier, random_card, status, json, created_at, updated_at)
+          `INSERT INTO ${this.resultsTable} (number, win_number, games_no, game_id, card_id, card_name, image, multiplier, random_card, status, json, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
           [
             resultNumber,
@@ -1132,11 +1188,11 @@ class DragonTigerService {
         );
       } catch (insertErr) {
         if (insertErr && insertErr.code === "ER_DUP_ENTRY") {
-          const [maxRows] = await connection.execute("SELECT COALESCE(MAX(id), 0) + 1 AS next_id FROM bet_results FOR UPDATE");
+          const [maxRows] = await connection.execute(`SELECT COALESCE(MAX(id), 0) + 1 AS next_id FROM ${this.resultsTable} FOR UPDATE`);
           const nextId = Number(maxRows?.[0]?.next_id || 1);
           try {
             await connection.execute(
-              `INSERT INTO bet_results (id, number, win_number, games_no, game_id, card_id, card_name, image, multiplier, random_card, status, json, created_at, updated_at)
+              `INSERT INTO ${this.resultsTable} (id, number, win_number, games_no, game_id, card_id, card_name, image, multiplier, random_card, status, json, created_at, updated_at)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
               [
                 nextId,
@@ -1154,7 +1210,7 @@ class DragonTigerService {
             );
           } catch {
             await connection.execute(
-              `INSERT INTO bet_results (id, number, games_no, game_id, card_id, status, json, created_at, updated_at)
+              `INSERT INTO ${this.resultsTable} (id, number, games_no, game_id, card_id, status, json, created_at, updated_at)
                VALUES (?, ?, ?, ?, ?, 1, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
               [nextId, resultNumber, gameNo, gameId, cardIds, cardImages],
             );
@@ -1162,7 +1218,7 @@ class DragonTigerService {
         } else {
           // Fallback for minimal schema
           await connection.execute(
-            `INSERT INTO bet_results (number, games_no, game_id, card_id, status, json, created_at, updated_at)
+            `INSERT INTO ${this.resultsTable} (number, games_no, game_id, card_id, status, json, created_at, updated_at)
              VALUES (?, ?, ?, ?, 1, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
             [resultNumber, gameNo, gameId, cardIds, cardImages],
           );
@@ -1172,7 +1228,7 @@ class DragonTigerService {
       // Settle bets for this round
       // Winners: status = 1, win_amount = trade_amount * payoutMultiplier
       await connection.execute(
-        `UPDATE bets
+        `UPDATE ${this.betsTable}
          SET win_amount = trade_amount * ?,
              win_number = ?,
              status = 1,
@@ -1183,7 +1239,7 @@ class DragonTigerService {
 
       // Credit winnings to user wallets
       const [winningBets] = await connection.execute(
-        "SELECT userid, win_amount FROM bets WHERE game_id = ? AND games_no = ? AND status = 1",
+        `SELECT userid, win_amount FROM ${this.betsTable} WHERE game_id = ? AND games_no = ? AND status = 1`,
         [gameId, gameNo],
       );
       for (const bet of winningBets) {
@@ -1203,7 +1259,7 @@ class DragonTigerService {
         try {
           const [recentUserBets] = await connection.execute(
             `SELECT id, number, status, games_no
-             FROM bets
+             FROM ${this.betsTable}
              WHERE userid = ? AND game_id = ? AND status IN (1, 2)
              ORDER BY id DESC
              LIMIT 10`,
@@ -1212,7 +1268,7 @@ class DragonTigerService {
           const patternReason = detectIllegalWinPattern(recentUserBets);
           if (patternReason) {
             await connection.execute(
-              "UPDATE bets SET illegal_status = 1 WHERE userid = ? AND game_id = ? AND games_no = ? AND status = 1",
+              `UPDATE ${this.betsTable} SET illegal_status = 1 WHERE userid = ? AND game_id = ? AND games_no = ? AND status = 1`,
               [winUserId, gameId, gameNo],
             );
             await connection.execute(
@@ -1225,7 +1281,7 @@ class DragonTigerService {
 
       // Mark losers: status = 2, win_amount = 0
       await connection.execute(
-        `UPDATE bets
+        `UPDATE ${this.betsTable}
          SET status = 2,
              win_number = ?,
              win_amount = 0,

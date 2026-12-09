@@ -25,7 +25,10 @@ function assertAndarBaharGameId(gameId) {
 class AndarBaharService {
   constructor(poolProvider = getPool) {
     this.poolProvider = poolProvider;
-    this.commonBetService = new DragonTigerService(poolProvider);
+    this.commonBetService = new DragonTigerService(poolProvider, {
+      betsTable: "andar_bahar_bets",
+      resultsTable: "andar_bahar_results",
+    });
   }
 
   async placeBets({ userid, game_id, bets, chargeCommission = false }) {
@@ -76,6 +79,7 @@ class AndarBaharService {
   async settleRound(gameId) {
     assertAndarBaharGameId(gameId);
 
+    await this.commonBetService.ensureGameTables(this.poolProvider());
     const connection = await this.poolProvider().getConnection();
     let transactionStarted = false;
     try {
@@ -90,7 +94,7 @@ class AndarBaharService {
       }
       const gameNo = logRows[0].games_no;
       const [existing] = await connection.execute(
-        "SELECT id FROM bet_results WHERE game_id = ? AND games_no = ? LIMIT 1",
+        "SELECT id FROM andar_bahar_results WHERE game_id = ? AND games_no = ? LIMIT 1",
         [ANDAR_BAHAR_GAME_ID, gameNo],
       );
       if (existing.length > 0) {
@@ -109,7 +113,7 @@ class AndarBaharService {
       }
       if (!Number.isInteger(result)) {
         const [previousResults] = await connection.execute(
-          "SELECT number FROM bet_results WHERE game_id = ? ORDER BY id DESC LIMIT 1",
+          "SELECT number FROM andar_bahar_results WHERE game_id = ? ORDER BY id DESC LIMIT 1",
           [ANDAR_BAHAR_GAME_ID],
         );
         result = chooseOutcome(
@@ -122,9 +126,9 @@ class AndarBaharService {
       const [previousCards] = await connection.execute(
         `SELECT cards.id, cards.card
          FROM cards
-         JOIN bet_results ON cards.card = bet_results.random_card
-         WHERE bet_results.game_id = ?
-         ORDER BY bet_results.id DESC LIMIT 1`,
+         JOIN andar_bahar_results ON cards.card = andar_bahar_results.random_card
+         WHERE andar_bahar_results.game_id = ?
+         ORDER BY andar_bahar_results.id DESC LIMIT 1`,
         [ANDAR_BAHAR_GAME_ID],
       );
       const previousCardId = Number(previousCards[0]?.id ?? 1);
@@ -154,7 +158,7 @@ class AndarBaharService {
       const randomCard = Number(nextCards[0]?.card ?? 1);
 
       await connection.execute(
-        `INSERT INTO bet_results
+        `INSERT INTO andar_bahar_results
           (number, games_no, game_id, status, json, random_card, created_at, updated_at)
          VALUES (?, ?, ?, 1, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
         [result, gameNo, ANDAR_BAHAR_GAME_ID, JSON.stringify(andarCards), randomCard],
@@ -166,14 +170,14 @@ class AndarBaharService {
       );
       for (const option of winningOptions) {
         await connection.execute(
-          `UPDATE bets SET win_amount = trade_amount * ?, win_number = ?, status = 1,
+          `UPDATE andar_bahar_bets SET win_amount = trade_amount * ?, win_number = ?, status = 1,
                            updated_at = CURRENT_TIMESTAMP
            WHERE games_no = ? AND game_id = ? AND number = ? AND status = 0`,
           [Number(option.multiplier), result, gameNo, ANDAR_BAHAR_GAME_ID, option.number],
         );
       }
       const [winningBets] = await connection.execute(
-        "SELECT userid, win_amount FROM bets WHERE game_id = ? AND games_no = ? AND status = 1",
+        "SELECT userid, win_amount FROM andar_bahar_bets WHERE game_id = ? AND games_no = ? AND status = 1",
         [ANDAR_BAHAR_GAME_ID, gameNo],
       );
       for (const bet of winningBets) {
@@ -184,7 +188,7 @@ class AndarBaharService {
         );
       }
       await connection.execute(
-        `UPDATE bets SET status = 2, win_number = ?, updated_at = CURRENT_TIMESTAMP
+        `UPDATE andar_bahar_bets SET status = 2, win_number = ?, updated_at = CURRENT_TIMESTAMP
          WHERE games_no = ? AND game_id = ? AND status = 0`,
         [result, gameNo, ANDAR_BAHAR_GAME_ID],
       );

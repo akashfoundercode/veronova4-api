@@ -6,16 +6,12 @@ const {
   WINGO_GAME_IDS,
 } = require("./wingo.service");
 const AppError = require("../../shared/errors/AppError");
-const { TrxService } = require("../trx/trx.service");
 const dragonTigerController = require("../dragonTiger/dragonTiger.controller");
 const andarBaharController = require("../andarBahar/andarBahar.controller");
-const headTailController = require("../headTail/headTail.controller");
 const sevenUpDownController = require("../sevenUpDown/sevenUpDown.controller");
-const redBlackController = require("../redBlack/redBlack.controller");
 const { DRAGON_TIGER_GAME_ID } = require("../dragonTiger/dragonTiger.service");
 
 const service = new WingoService();
-const trxService = new TrxService();
 
 function responseError(res, status, message) {
   return res.status(200).json({ status, message });
@@ -24,9 +20,7 @@ function responseError(res, status, message) {
 function serviceForGame(gameId) {
   if (Number(gameId) === DRAGON_TIGER_GAME_ID) return dragonTigerController.service;
   if (Number(gameId) === 13) return andarBaharController.service;
-  if (Number(gameId) === 14) return headTailController.service;
   if (Number(gameId) === 15) return sevenUpDownController.service;
-  if (Number(gameId) === 16) return redBlackController.service;
   return service;
 }
 
@@ -60,7 +54,6 @@ function validDate(value) {
 
 async function gameSerialNo(req, res) {
   await service.getGameSerialNo();
-  await trxService.getGameSerialNo();
   return res.status(200).end();
 }
 

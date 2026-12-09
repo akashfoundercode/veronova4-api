@@ -179,7 +179,10 @@ function createSevenUpDownSocket(io, { service = new SevenUpDownService(), autoS
     forcedWinnerNumber = null;
     settlingPromise = (async () => {
       try {
-        const settleOptions = forcedForRound ? { forcedResult: forcedForRound } : {};
+        const settleOptions = {
+          periodOverride: String(currentRoundNo),
+          ...(forcedForRound ? { forcedResult: forcedForRound } : {}),
+        };
         const settled = await service.settleRound(SEVEN_UP_DOWN_GAME_ID, settleOptions);
         lastResult = {
           dice: settled.dice,

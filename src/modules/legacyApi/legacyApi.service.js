@@ -196,14 +196,6 @@ class LegacyApiService {
     // 1. Games stored in the shared `bets` table grouped by game_id
     const betsGameGroups = [
       { game: "Wingo Game", gameIds: [1, 2, 3, 4] },
-      { game: "TRX Game", gameIds: [6, 7, 8, 9] },
-      { game: "Dragon Tiger", gameIds: [10] },
-      { game: "Andar Bahar", gameIds: [13] },
-      { game: "Head & Tail", gameIds: [14] },
-      { game: "7 Up Down", gameIds: [15] },
-      { game: "Red Black", gameIds: [16] },
-      { game: "Jackpot", gameIds: [18] },
-      { game: "Titli", gameIds: [20] },
       { game: "Horse Race", gameIds: [24] },
     ];
 
@@ -267,19 +259,15 @@ class LegacyApiService {
 
     // 2. Games stored in dedicated bet tables
     const sources = [
+      { game: "Dragon Tiger", table: "dragon_tiger_bets", userColumn: "userid", winColumn: "win_amount" },
+      { game: "Andar Bahar", table: "andar_bahar_bets", userColumn: "userid", winColumn: "win_amount" },
+      { game: "7 Up Down", table: "seven_up_down_bets", userColumn: "userid", winColumn: "win_amount" },
+      { game: "Jackpot", table: "jackpot_bets", userColumn: "userid", winColumn: "win_amount" },
       { game: "Chicken Road Game", table: "chicken_bets", userColumn: "user_id", winColumn: "win_amount" },
       { game: "Aviator Game", table: "aviator_bet", userColumn: "uid", winColumn: "win" },
       { game: "Mines Game", table: "minegame_bet", userColumn: "userid", winColumn: "win_amount" },
       { game: "Plinko Game", table: "plinko_bets", userColumn: "userid", winColumn: "win_amount" },
       { game: "Keno Game", table: "keno_bet", userColumn: "userid", winColumn: "win_amount" },
-      { game: "Balloon Game", table: "balloon_bet", userColumn: "uid", winColumn: "win" },
-      { game: "High Low Game", table: "high_low_bets", userColumn: "userid", winColumn: "win_amount" },
-      { game: "Teen Patti Game", table: "teen_patti_bet", userColumn: "userid", winColumn: "win_amount" },
-      { game: "Blockchain Lottery", table: "lottery_bets", userColumn: "user_id", winColumn: "win_amount" },
-      { game: "Spin2Win Game", table: "spin_bets", userColumn: "user_id", winColumn: "win_amount" },
-      { game: "Triple Chance Game", table: "triplechance_bets", userColumn: "user_id", winColumn: "win_amount" },
-      { game: "Fun Target Game", table: "fun_bets", userColumn: "user_id", winColumn: "win_amount" },
-      { game: "Mini Roulette Game", table: "mini_roulette_bets", userColumn: "userid", winColumn: "win_amount" },
       { game: "Stack Tower Game", table: "stack_tower_bets", userColumn: "user_id", winColumn: "win_amount" },
     ];
 
