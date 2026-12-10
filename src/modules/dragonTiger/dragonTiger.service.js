@@ -120,52 +120,49 @@ class DragonTigerService {
 
   async ensureGameTables(connectionOrPool = this.poolProvider()) {
     if (this.tablesReady) return;
-    try {
-      await connectionOrPool.execute(`
-        CREATE TABLE IF NOT EXISTS ${this.betsTable} (
-          id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-          userid BIGINT NOT NULL,
-          amount DOUBLE(20,2) NOT NULL DEFAULT 0.00,
-          trade_amount DOUBLE(20,2) NOT NULL DEFAULT 0.00,
-          commission DOUBLE(20,2) NOT NULL DEFAULT 0.00,
-          number VARCHAR(200) NOT NULL,
-          win_amount DOUBLE(20,2) NOT NULL DEFAULT 0.00,
-          win_number INT NULL DEFAULT 0,
-          games_no VARCHAR(64) NOT NULL,
-          game_id INT NOT NULL,
-          order_id VARCHAR(100) NULL,
-          status TINYINT NOT NULL DEFAULT 0,
-          illegal_status INT NOT NULL DEFAULT 0,
-          account_type TINYINT NOT NULL DEFAULT 0,
-          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-          INDEX idx_user_game (userid, game_id),
-          INDEX idx_round_status (games_no, game_id, status)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-      `);
-      await connectionOrPool.execute(`
-        CREATE TABLE IF NOT EXISTS ${this.resultsTable} (
-          id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-          number INT NOT NULL,
-          win_number INT NULL,
-          games_no VARCHAR(64) NOT NULL,
-          game_id INT NOT NULL,
-          card_id VARCHAR(100) NULL,
-          card_name VARCHAR(255) NULL,
-          image VARCHAR(255) NULL,
-          multiplier DOUBLE(10,2) NULL DEFAULT 2.00,
-          random_card INT NULL,
-          status TINYINT NOT NULL DEFAULT 1,
-          json TEXT NULL,
-          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-          INDEX idx_game_round (game_id, games_no)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-      `);
-      this.tablesReady = true;
-    } catch {
-      // Allow mock pools without DDL support
-    }
+    if (typeof connectionOrPool?.execute !== "function") return;
+    await connectionOrPool.execute(`
+      CREATE TABLE IF NOT EXISTS ${this.betsTable} (
+        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+        userid BIGINT NOT NULL,
+        amount DOUBLE(20,2) NOT NULL DEFAULT 0.00,
+        trade_amount DOUBLE(20,2) NOT NULL DEFAULT 0.00,
+        commission DOUBLE(20,2) NOT NULL DEFAULT 0.00,
+        number VARCHAR(200) NOT NULL,
+        win_amount DOUBLE(20,2) NOT NULL DEFAULT 0.00,
+        win_number INT NULL DEFAULT 0,
+        games_no VARCHAR(64) NOT NULL,
+        game_id INT NOT NULL,
+        order_id VARCHAR(100) NULL,
+        status TINYINT NOT NULL DEFAULT 0,
+        illegal_status INT NOT NULL DEFAULT 0,
+        account_type TINYINT NOT NULL DEFAULT 0,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_user_game (userid, game_id),
+        INDEX idx_round_status (games_no, game_id, status)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+    await connectionOrPool.execute(`
+      CREATE TABLE IF NOT EXISTS ${this.resultsTable} (
+        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+        number INT NOT NULL,
+        win_number INT NULL,
+        games_no VARCHAR(64) NOT NULL,
+        game_id INT NOT NULL,
+        card_id VARCHAR(100) NULL,
+        card_name VARCHAR(255) NULL,
+        image VARCHAR(255) NULL,
+        multiplier DOUBLE(10,2) NULL DEFAULT 2.00,
+        random_card INT NULL,
+        status TINYINT NOT NULL DEFAULT 1,
+        json TEXT NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_game_round (game_id, games_no)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+    this.tablesReady = true;
   }
 
   async getGameSerialNo(date = new Date()) {
@@ -1002,6 +999,7 @@ class DragonTigerService {
     const connection = await this.poolProvider().getConnection();
     let transactionStarted = false;
     try {
+      await this.ensureGameTables(connection);
       await connection.beginTransaction();
       transactionStarted = true;
       const [logRows] = await connection.execute(

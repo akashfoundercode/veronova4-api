@@ -140,6 +140,44 @@ test("Dragon Tiger rejects bets when the complete batch exceeds the wallet", asy
   assert.equal(connection.calls.some(({ sql }) => sql.startsWith("INSERT INTO bets")), false);
 });
 
+test("Dragon Tiger settlement creates missing game tables before reading the round", async () => {
+  const calls = [];
+  let released = false;
+  const stopSettlement = new Error("stop after schema setup");
+  const connection = {
+    async beginTransaction() {},
+    async execute(sql) {
+      const normalizedSql = sql.replace(/\s+/g, " ").trim();
+      calls.push(normalizedSql);
+      if (normalizedSql.startsWith("SELECT games_no, number, amount")) {
+        throw stopSettlement;
+      }
+      return [{ affectedRows: 0 }, []];
+    },
+    async rollback() {},
+    release() { released = true; },
+  };
+  const service = new DragonTigerService(() => ({
+    getConnection: async () => connection,
+  }));
+
+  await assert.rejects(service.settleRound(10), (error) => error === stopSettlement);
+
+  const betsTableIndex = calls.findIndex((sql) =>
+    sql.startsWith("CREATE TABLE IF NOT EXISTS dragon_tiger_bets"),
+  );
+  const resultsTableIndex = calls.findIndex((sql) =>
+    sql.startsWith("CREATE TABLE IF NOT EXISTS dragon_tiger_results"),
+  );
+  const roundReadIndex = calls.findIndex((sql) =>
+    sql.startsWith("SELECT games_no, number, amount"),
+  );
+  assert.ok(betsTableIndex >= 0);
+  assert.ok(resultsTableIndex > betsTableIndex);
+  assert.ok(roundReadIndex > resultsTableIndex);
+  assert.equal(released, true);
+});
+
 test("Dragon Tiger settles the current round with cards, payout, and betlog advancement atomically", async () => {
   const calls = [];
   let committed = false;
