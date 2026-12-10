@@ -3,6 +3,7 @@
 const mysql = require("mysql2/promise");
 const config = require("./index");
 const { getPool } = require("./database");
+const { DragonTigerService } = require("../modules/dragonTiger/dragonTiger.service");
 
 /**
  * Single Database Centralized Schema Initializer
@@ -48,6 +49,11 @@ async function ensureAllTables() {
   }
 
   try {
+    // Dragon Tiger's socket starts before this asynchronous bootstrap finishes.
+    // Ensure its settlement tables during startup so the first round cannot race
+    // the service's lazy table creation.
+    await new DragonTigerService().ensureGameTables(connection);
+
     // Helper to safely execute statements ignoring syntax/already-exists errors
     const safeExec = async (sql) => {
       try {
