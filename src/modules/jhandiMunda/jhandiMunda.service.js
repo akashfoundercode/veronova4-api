@@ -34,7 +34,7 @@ function symbolName(num) {
 }
 
 function rollSixDice(forcedSymbol = null) {
-  const dice = Array.from({ length: 3 }, () => randomInt(1, 7));
+  const dice = Array.from({ length: 6 }, () => randomInt(1, 7));
   const forcedNum = normalizeSymbol(forcedSymbol);
   if (forcedNum) {
     // Ensure the forced symbol appears at least 2 times
@@ -66,10 +66,17 @@ function rollSixDice(forcedSymbol = null) {
     }
   }
 
+  winningSymbols.sort((a, b) => b.matches - a.matches);
+  const topWinner = winningSymbols[0] || null;
+
   return {
     dice,
+    dice_symbols: dice.map((d) => SYMBOLS[d]),
     counts,
     winning_symbols: winningSymbols,
+    winning_symbol: topWinner ? topWinner.symbol : null,
+    winning_symbol_number: topWinner ? topWinner.number : null,
+    winning_symbol_names: winningSymbols.map((w) => w.symbol),
   };
 }
 
@@ -400,13 +407,17 @@ class JhandiMundaService {
     const data = rows.map((r) => {
       let dice = [];
       let winningSymbols = [];
-      try { dice = JSON.parse(r.res_dice_json || r.dice_json || "[]"); } catch {}
-      try { winningSymbols = JSON.parse(r.res_winning_symbols || "[]"); } catch {}
+      try { dice = JSON.parse(r.res_dice_json || r.dice_json || "[]"); } catch { }
+      try { winningSymbols = JSON.parse(r.res_winning_symbols || "[]"); } catch { }
+      const topWin = winningSymbols[0] || null;
       return {
         ...r,
         bet_choice: r.bet_choice || symbolName(r.number),
         dice,
+        dice_symbols: dice.map((d) => SYMBOLS[Number(d)]).filter(Boolean),
         winning_symbols: winningSymbols,
+        winning_symbol: topWin ? topWin.symbol : null,
+        winning_symbol_names: winningSymbols.map((w) => w.symbol),
       };
     });
 
@@ -423,12 +434,20 @@ class JhandiMundaService {
       `SELECT * FROM ${RESULTS_TABLE} ORDER BY id DESC LIMIT ? OFFSET ?`,
       [Number(limit || 20), Number(offset || 0)],
     );
-    const data = rows.map((r) => ({
-      ...r,
-      dice: JSON.parse(r.dice_json || "[]"),
-      counts: JSON.parse(r.counts_json || "{}"),
-      winning_symbols: JSON.parse(r.winning_symbols || "[]"),
-    }));
+    const data = rows.map((r) => {
+      const dice = JSON.parse(r.dice_json || "[]");
+      const winningSymbols = JSON.parse(r.winning_symbols || "[]");
+      const topWin = winningSymbols[0] || null;
+      return {
+        ...r,
+        dice,
+        dice_symbols: dice.map((d) => SYMBOLS[Number(d)]).filter(Boolean),
+        counts: JSON.parse(r.counts_json || "{}"),
+        winning_symbols: winningSymbols,
+        winning_symbol: topWin ? topWin.symbol : null,
+        winning_symbol_names: winningSymbols.map((w) => w.symbol),
+      };
+    });
     return { status: 200, data };
   }
 }

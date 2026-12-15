@@ -65,8 +65,12 @@ function createJhandiMundaSocket(io, { service = new JhandiMundaService(), autoS
       },
       symbols: SYMBOLS,
       dice: lastResult.dice,
+      dice_symbols: lastResult.dice_symbols || (lastResult.dice || []).map((d) => SYMBOLS[d]),
       counts: lastResult.counts,
       winning_symbols: lastResult.winning_symbols,
+      winning_symbol: lastResult.winning_symbol ?? lastResult.winning_symbols?.[0]?.symbol ?? null,
+      winning_symbol_number: lastResult.winning_symbol_number ?? lastResult.winning_symbols?.[0]?.number ?? null,
+      winning_symbol_names: lastResult.winning_symbol_names ?? (lastResult.winning_symbols || []).map((w) => w.symbol),
       forced_winner: forcedWinnerSymbol ? symbolName(forcedWinnerSymbol) : null,
       activePlayers: clients.size,
       serverTimeMs: Date.now(),
@@ -136,8 +140,12 @@ function createJhandiMundaSocket(io, { service = new JhandiMundaService(), autoS
         });
         lastResult = {
           dice: settled.dice,
+          dice_symbols: settled.dice_symbols || (settled.dice || []).map((d) => SYMBOLS[d]),
           counts: settled.counts,
           winning_symbols: settled.winning_symbols,
+          winning_symbol: settled.winning_symbol ?? settled.winning_symbols?.[0]?.symbol ?? null,
+          winning_symbol_number: settled.winning_symbol_number ?? settled.winning_symbols?.[0]?.number ?? null,
+          winning_symbol_names: settled.winning_symbol_names ?? (settled.winning_symbols || []).map((w) => w.symbol),
         };
       } catch {
         lastResult = rollSixDice(forced);
