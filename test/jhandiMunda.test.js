@@ -16,9 +16,9 @@ const {
   createJhandiMundaSocket,
 } = require("../src/modules/jhandiMunda/jhandiMunda.socket");
 
-test("rollSixDice returns 6 dice (1..6), symbol counts, and winning_symbols with matches >= 2", () => {
+test("rollSixDice returns 3 dice (1..6), symbol counts, and winning_symbols with matches >= 2", () => {
   const rolled = rollSixDice();
-  assert.equal(rolled.dice.length, 6);
+  assert.equal(rolled.dice.length, 3);
   for (const d of rolled.dice) {
     assert.ok(d >= 1 && d <= 6);
   }
@@ -38,11 +38,11 @@ test("normalizeSymbol maps symbol names and 1..6 numbers", () => {
   assert.equal(normalizeSymbol("munda"), 5);
 });
 
-test("JhandiMundaSocket runs 22s cycle (15s PLACE_BETS -> 5s ANIMATION -> 2s RESULT_WAIT -> PLACE_BETS) on 1 single event", async () => {
+test("JhandiMundaSocket runs 24s cycle (15s PLACE_BETS -> 7s ANIMATION -> 2s RESULT_WAIT -> PLACE_BETS) on 1 single event", async () => {
   assert.equal(PLACE_BETS_SEC, 15);
-  assert.equal(ANIMATION_SEC, 5);
+  assert.equal(ANIMATION_SEC, 7);
   assert.equal(WAIT_SEC, 2);
-  assert.equal(CYCLE_SEC, 22);
+  assert.equal(CYCLE_SEC, 24);
 
   const emitted = [];
   const fakeIo = {
@@ -61,7 +61,7 @@ test("JhandiMundaSocket runs 22s cycle (15s PLACE_BETS -> 5s ANIMATION -> 2s RES
       return {
         game_id: 29,
         games_no,
-        dice: [4, 4, 1, 2, 5, 6],
+        dice: [4, 4, 1],
         counts: { 1: 1, 2: 1, 3: 0, 4: 2, 5: 1, 6: 1 },
         winning_symbols: [{ number: 4, symbol: "heart", matches: 2, multiplier: 2 }],
       };
@@ -74,10 +74,10 @@ test("JhandiMundaSocket runs 22s cycle (15s PLACE_BETS -> 5s ANIMATION -> 2s RES
 
   for (let i = 0; i < 15; i += 1) await sock.tick();
   assert.equal(sock.getState().phase, "ANIMATION");
-  assert.equal(sock.getState().timeRemainingSec, 5);
-  assert.deepEqual(sock.getState().dice, [4, 4, 1, 2, 5, 6]);
+  assert.equal(sock.getState().timeRemainingSec, 7);
+  assert.deepEqual(sock.getState().dice, [4, 4, 1]);
 
-  for (let i = 0; i < 5; i += 1) await sock.tick();
+  for (let i = 0; i < 7; i += 1) await sock.tick();
   assert.equal(sock.getState().phase, "RESULT_WAIT");
   assert.equal(sock.getState().timeRemainingSec, 2);
 

@@ -30,8 +30,8 @@ async function getState(_req, res) {
       game_id: JHANDI_MUNDA_GAME_ID,
       phase: "PLACE_BETS",
       timeRemainingSec: 15,
-      cycleSeconds: 22,
-      durations: { placeBets: 15, animation: 5, wait: 2 },
+      cycleSeconds: 24,
+      durations: { placeBets: 15, animation: 7, wait: 2 },
       symbols: SYMBOLS,
     },
   });

@@ -13,9 +13,9 @@ const EVENT_NAME = "jhandi_munda:state";
 const ROOM_NAME = "jhandi_munda";
 
 const PLACE_BETS_SEC = 15;
-const ANIMATION_SEC = 5;
+const ANIMATION_SEC = 7;
 const WAIT_SEC = 2;
-const CYCLE_SEC = PLACE_BETS_SEC + ANIMATION_SEC + WAIT_SEC; // 22s
+const CYCLE_SEC = PLACE_BETS_SEC + ANIMATION_SEC + WAIT_SEC; // 24s
 
 let activeInstance = null;
 
@@ -156,11 +156,11 @@ function createJhandiMundaSocket(io, { service = new JhandiMundaService(), autoS
     } else if (autoStart && elapsedInCycle === PLACE_BETS_SEC - 1 && !settledThisCycle) {
       // Pre-settle non-blocking 1s before ANIMATION starts so dice are ready with 0ms lag
       settledThisCycle = true;
-      settleCurrentRound().catch(() => {});
+      settleCurrentRound().catch(() => { });
     } else if (elapsedInCycle === PLACE_BETS_SEC && !settledThisCycle) {
       settledThisCycle = true;
       if (autoStart) {
-        if (!settlingPromise) settleCurrentRound().catch(() => {});
+        if (!settlingPromise) settleCurrentRound().catch(() => { });
         lastResult = rollSixDice(forcedWinnerSymbol);
         forcedWinnerSymbol = null;
       } else {

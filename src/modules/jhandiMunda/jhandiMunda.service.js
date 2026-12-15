@@ -34,7 +34,7 @@ function symbolName(num) {
 }
 
 function rollSixDice(forcedSymbol = null) {
-  const dice = Array.from({ length: 6 }, () => randomInt(1, 7));
+  const dice = Array.from({ length: 3 }, () => randomInt(1, 7));
   const forcedNum = normalizeSymbol(forcedSymbol);
   if (forcedNum) {
     // Ensure the forced symbol appears at least 2 times
