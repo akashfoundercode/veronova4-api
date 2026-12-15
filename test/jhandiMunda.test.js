@@ -9,6 +9,7 @@ const {
 } = require("../src/modules/jhandiMunda/jhandiMunda.service");
 const {
   EVENT_NAME,
+  LIVE_BETS_EVENT,
   FORCE_WINNER_EVENT,
   FORCE_WINNER_UPDATED_EVENT,
   PLACE_BETS_SEC,
@@ -62,6 +63,43 @@ test("JhandiMundaSocket accepts exactly 3 forced dice shapes and can clear the f
   const cleared = sock.clearForcedWinner();
   assert.equal(cleared.success, true);
   assert.equal(sock.getState().forced_winner, null);
+  sock.stop();
+});
+
+test("JhandiMundaSocket broadcasts the live bet pool on its dedicated event", async () => {
+  const emitted = [];
+  const fakeIo = {
+    on() {},
+    of() { return { on() {} }; },
+    to(room) {
+      return {
+        emit(event, payload) {
+          emitted.push({ room, event, payload });
+        },
+      };
+    },
+  };
+  const sock = createJhandiMundaSocket(fakeIo, {
+    autoStart: false,
+    service: {
+      async getBetPool(gamesNo) {
+        return {
+          games_no: gamesNo,
+          total_amount: 125,
+          total_bets: 2,
+          shapes: { heart: { number: 4, symbol: "heart", amount: 125, bet_count: 2 } },
+        };
+      },
+    },
+  });
+
+  await sock.refreshBetPool();
+
+  const liveEvent = emitted.find((entry) => entry.event === LIVE_BETS_EVENT);
+  assert.ok(liveEvent);
+  assert.equal(liveEvent.room, "jhandi_munda");
+  assert.equal(liveEvent.payload.bet_pool.total_amount, 125);
+  assert.equal(liveEvent.payload.bet_pool.shapes.heart.bet_count, 2);
   sock.stop();
 });
 
@@ -173,7 +211,8 @@ test("JhandiMundaSocket runs 24s cycle (15s PLACE_BETS -> 7s ANIMATION -> 2s RES
   assert.equal(sock.getState().phase, "PLACE_BETS");
   assert.equal(sock.getState().timeRemainingSec, 15);
 
-  assert.ok(emitted.every((e) => e.event === EVENT_NAME));
+  assert.ok(emitted.every((e) => [EVENT_NAME, LIVE_BETS_EVENT].includes(e.event)));
+  assert.ok(emitted.some((e) => e.event === LIVE_BETS_EVENT));
   sock.stop();
 });
 

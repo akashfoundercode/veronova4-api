@@ -13,6 +13,7 @@ const {
 } = require("./jhandiMunda.service");
 
 const EVENT_NAME = "jhandi_munda:state";
+const LIVE_BETS_EVENT = "jhandi_munda:live_bets";
 const FORCE_WINNER_EVENT = "jhandi_munda:force_winner";
 const FORCE_WINNER_UPDATED_EVENT = "jhandi_munda:force_winner_updated";
 const ROOM_NAME = "jhandi_munda";
@@ -62,6 +63,10 @@ function createJhandiMundaSocket(io, {
   let settlingPromise = null;
   let nextTickAtMs = Date.now() + 1000;
   const clients = new Set();
+  const namespaces = io ? [io] : [];
+  if (io && typeof io.of === "function") {
+    namespaces.push(io.of("/jhandi-munda"));
+  }
 
   function getCycleSec() {
     return placeBetsSec + animationSec + waitSec;
@@ -137,6 +142,32 @@ function createJhandiMundaSocket(io, {
     }
     if (io) {
       io.to(ROOM_NAME).emit(EVENT_NAME, payload);
+    }
+    return payload;
+  }
+
+  function buildLiveBetsPayload() {
+    const { phase, timeRemainingSec } = getPhaseAndRemaining(elapsedInCycle);
+    return {
+      game_id: JHANDI_MUNDA_GAME_ID,
+      games_no: String(currentRoundNo),
+      phase,
+      timeRemainingSec,
+      bet_pool: currentBetPool,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  function emitLiveBets(targetSocket = null) {
+    const payload = buildLiveBetsPayload();
+    if (targetSocket) {
+      targetSocket.emit(LIVE_BETS_EVENT, payload);
+      return payload;
+    }
+    for (const namespace of namespaces) {
+      if (typeof namespace.to === "function") {
+        namespace.to(ROOM_NAME).emit(LIVE_BETS_EVENT, payload);
+      }
     }
     return payload;
   }
@@ -317,13 +348,17 @@ function createJhandiMundaSocket(io, {
   }
 
   async function refreshBetPool(emit = true) {
-    if (typeof service.getBetPool !== "function") return currentBetPool;
-    try {
-      currentBetPool = await service.getBetPool(String(currentRoundNo));
-    } catch {
-      // Keep current pool on transient error
+    if (typeof service.getBetPool === "function") {
+      try {
+        currentBetPool = await service.getBetPool(String(currentRoundNo));
+      } catch {
+        // Keep current pool on transient error
+      }
     }
-    if (emit) emitState();
+    if (emit) {
+      emitLiveBets();
+      emitState();
+    }
     return currentBetPool;
   }
 
@@ -379,6 +414,7 @@ function createJhandiMundaSocket(io, {
       }
     }
     emitState();
+    emitLiveBets();
   }
 
   function scheduleNextTick() {
@@ -408,6 +444,7 @@ function createJhandiMundaSocket(io, {
       clients.add(socket.id);
       if (typeof socket.join === "function") socket.join(ROOM_NAME);
       emitState(socket);
+      emitLiveBets(socket);
 
       socket.on(EVENT_NAME, (data, cb) => {
         const state = emitState(socket);
@@ -423,9 +460,7 @@ function createJhandiMundaSocket(io, {
 
   if (io) {
     bindNamespace(io);
-    if (typeof io.of === "function") {
-      bindNamespace(io.of("/jhandi-munda"));
-    }
+    if (namespaces.length > 1) bindNamespace(namespaces[1]);
   }
 
   if (autoStart) {
@@ -440,6 +475,7 @@ function createJhandiMundaSocket(io, {
 
   const instance = {
     EVENT_NAME,
+    LIVE_BETS_EVENT,
     FORCE_WINNER_EVENT,
     FORCE_WINNER_UPDATED_EVENT,
     ROOM_NAME,
@@ -489,6 +525,7 @@ function clearJhandiMundaForcedWinner() {
 
 module.exports = {
   EVENT_NAME,
+  LIVE_BETS_EVENT,
   FORCE_WINNER_EVENT,
   FORCE_WINNER_UPDATED_EVENT,
   ROOM_NAME,
