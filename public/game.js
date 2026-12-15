@@ -10,11 +10,14 @@ const omsg    = document.getElementById('omsg');
 const fscoreEl= document.getElementById('fscore');
 
 // ── resize ──────────────────────────────────────────────
-let W, H, GY; // GY = ground Y (top of road surface)
+// GY  = horizon / road-top Y
+// RY  = road surface Y where rabbit stands (near bottom)
+let W, H, GY, RY;
 function resize() {
   W = canvas.width  = canvas.offsetWidth;
   H = canvas.height = canvas.offsetHeight;
-  GY = H * 0.72;
+  GY = H * 0.58;   // horizon line
+  RY = H * 0.82;   // near ground where rabbit runs
 }
 resize();
 window.addEventListener('resize', resize);
@@ -44,7 +47,7 @@ const GRAVITY  = 0.55;
 const JUMP_VEL = -13;
 const MAX_JUMPS = 2;
 
-function rabbitGround() { return GY - R.h; }
+function rabbitGround() { return RY - R.h; }
 
 function jump() {
   if (!running) return;
@@ -53,9 +56,9 @@ function jump() {
 
 // ── obstacles ────────────────────────────────────────────
 function spawnObstacle() {
-  const minH = H * 0.08, maxH = H * 0.20;
-  const h = minH + Math.random() * (maxH - minH);
-  const w = 28 + Math.random() * 14;
+  // small rocks / stumps — width relative to rabbit
+  const w = R.w * (0.18 + Math.random() * 0.14);
+  const h = R.h * (0.38 + Math.random() * 0.28);
   obstacles.push({ x: W + 40, w, h, scored: false });
 }
 
@@ -64,7 +67,7 @@ function startGame() {
   score = 0; frame = 0; speed = 4;
   spawnTimer = 0; spawnEvery = 110;
   obstacles = [];
-  R.w = W * 0.09; R.h = R.w * 0.75;
+  R.w = W * 0.10; R.h = R.w * 0.80;
   R.x = W * 0.14; R.y = rabbitGround();
   R.vy = 0; R.jumps = MAX_JUMPS;
   R.legAngle = 0; R.legDir = 1; R.hit = false;
@@ -155,89 +158,165 @@ function drawTrees(offset) {
   });
 }
 
-// ── 3D ROAD ──────────────────────────────────────────────
+// ── 3D PERSPECTIVE ROAD ──────────────────────────────────
+// Vanishing point at horizon center. Road converges from
+// wide near-bottom to narrow at horizon.
 function drawRoad() {
-  const roadH = H - GY;          // height of road band
-  const roadTop = GY;
-  const roadBot = H;
+  const vx = W * 0.5;  // vanishing point X
+  const vy = GY;       // vanishing point Y (horizon)
 
-  // === dirt/soil base (3D perspective side) ===
-  const soilGrd = ctx.createLinearGradient(0, roadTop, 0, roadBot);
-  soilGrd.addColorStop(0,   '#5a3a1a');
-  soilGrd.addColorStop(0.3, '#7a5228');
-  soilGrd.addColorStop(1,   '#3a2010');
-  ctx.fillStyle = soilGrd;
-  ctx.fillRect(0, roadTop, W, roadH);
+  // road half-width at near edge and at horizon
+  const nearHalf = W * 0.38;
+  const farHalf  = W * 0.06;
 
-  // === grass shoulders ===
-  // left shoulder
-  const grassGrd = ctx.createLinearGradient(0, roadTop, 0, roadTop + roadH * 0.18);
-  grassGrd.addColorStop(0, '#4cbe60');
-  grassGrd.addColorStop(1, '#2e9040');
-  ctx.fillStyle = grassGrd;
-  ctx.fillRect(0, roadTop, W * 0.12, roadH * 0.22);
-  // right shoulder
-  ctx.fillRect(W * 0.88, roadTop, W * 0.12, roadH * 0.22);
+  const nearY = H;          // bottom of canvas
+  const farY  = vy;         // horizon
 
-  // === road surface (asphalt) ===
-  const asphaltGrd = ctx.createLinearGradient(0, roadTop, 0, roadTop + roadH * 0.28);
-  asphaltGrd.addColorStop(0, '#6b6b6b');
-  asphaltGrd.addColorStop(0.5, '#555');
-  asphaltGrd.addColorStop(1, '#3a3a3a');
-  ctx.fillStyle = asphaltGrd;
-  ctx.fillRect(W * 0.10, roadTop, W * 0.80, roadH * 0.28);
+  // four corners of road trapezoid
+  const tl = { x: vx - farHalf,  y: farY  };
+  const tr = { x: vx + farHalf,  y: farY  };
+  const br = { x: vx + nearHalf, y: nearY };
+  const bl = { x: vx - nearHalf, y: nearY };
 
-  // === road edge lines (white) ===
-  ctx.strokeStyle = 'rgba(255,255,255,0.7)';
-  ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.moveTo(W*0.10, roadTop); ctx.lineTo(W*0.10, roadTop + roadH*0.28);
-  ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(W*0.90, roadTop); ctx.lineTo(W*0.90, roadTop + roadH*0.28);
-  ctx.stroke();
-
-  // === center dashes (scrolling) ===
-  ctx.strokeStyle = 'rgba(255,240,80,0.85)';
-  ctx.lineWidth = 4;
-  ctx.setLineDash([38, 28]);
-  ctx.lineDashOffset = -dashOffset;
+  // ── full ground fill (mitti/dirt) ──
+  const dirtGrd = ctx.createLinearGradient(0, farY, 0, nearY);
+  dirtGrd.addColorStop(0,   '#8b6914');
+  dirtGrd.addColorStop(0.25,'#a07820');
+  dirtGrd.addColorStop(0.6, '#7a5510');
+  dirtGrd.addColorStop(1,   '#5a3a08');
+  ctx.fillStyle = dirtGrd;
   ctx.beginPath();
-  ctx.moveTo(0, roadTop + roadH * 0.14);
-  ctx.lineTo(W, roadTop + roadH * 0.14);
-  ctx.stroke();
-  ctx.setLineDash([]);
+  ctx.moveTo(0, farY); ctx.lineTo(W, farY);
+  ctx.lineTo(W, nearY); ctx.lineTo(0, nearY);
+  ctx.closePath(); ctx.fill();
 
-  // === mitti texture dots ===
-  ctx.fillStyle = 'rgba(90,55,20,0.18)';
-  for (let i = 0; i < 6; i++) {
-    const bx = ((i * 160 + dashOffset * 0.4) % (W + 40)) - 20;
-    ctx.beginPath(); ctx.ellipse(bx, roadTop + roadH*0.55, 18, 8, 0, 0, Math.PI*2); ctx.fill();
-    ctx.beginPath(); ctx.ellipse(bx + 80, roadTop + roadH*0.75, 12, 5, 0, 0, Math.PI*2); ctx.fill();
+  // ── grass strips on far sides (outside road) ──
+  // left grass
+  ctx.fillStyle = '#4aaa3a';
+  ctx.beginPath();
+  ctx.moveTo(0, farY); ctx.lineTo(tl.x, farY);
+  ctx.lineTo(bl.x, nearY); ctx.lineTo(0, nearY);
+  ctx.closePath(); ctx.fill();
+  // right grass
+  ctx.beginPath();
+  ctx.moveTo(tr.x, farY); ctx.lineTo(W, farY);
+  ctx.lineTo(W, nearY); ctx.lineTo(br.x, nearY);
+  ctx.closePath(); ctx.fill();
+
+  // grass highlight (lighter top strip)
+  ctx.fillStyle = 'rgba(100,200,60,0.28)';
+  ctx.beginPath();
+  ctx.moveTo(0, farY); ctx.lineTo(tl.x, farY);
+  ctx.lineTo(tl.x + 8, farY + 18); ctx.lineTo(0, farY + 18);
+  ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(tr.x, farY); ctx.lineTo(W, farY);
+  ctx.lineTo(W, farY + 18); ctx.lineTo(tr.x - 8, farY + 18);
+  ctx.closePath(); ctx.fill();
+
+  // ── road surface (mitti flat dirt road) ──
+  const roadGrd = ctx.createLinearGradient(vx, farY, vx, nearY);
+  roadGrd.addColorStop(0,   '#c8922a');
+  roadGrd.addColorStop(0.2, '#b07820');
+  roadGrd.addColorStop(0.6, '#8a5c10');
+  roadGrd.addColorStop(1,   '#6a4008');
+  ctx.fillStyle = roadGrd;
+  ctx.beginPath();
+  ctx.moveTo(tl.x, tl.y); ctx.lineTo(tr.x, tr.y);
+  ctx.lineTo(br.x, br.y); ctx.lineTo(bl.x, bl.y);
+  ctx.closePath(); ctx.fill();
+
+  // ── perspective grid lines (converging to VP) ──
+  // These give the 3D depth feel
+  ctx.strokeStyle = 'rgba(180,130,50,0.35)';
+  ctx.lineWidth = 1;
+  const steps = 10;
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps;
+    // interpolate near edge Y
+    const lineY = farY + (nearY - farY) * t;
+    // interpolate road width at this Y
+    const hw = farHalf + (nearHalf - farHalf) * t;
+    ctx.beginPath();
+    ctx.moveTo(vx - hw, lineY);
+    ctx.lineTo(vx + hw, lineY);
+    ctx.stroke();
   }
 
-  // === scrolling grass tufts on shoulders ===
-  ctx.fillStyle = '#38a84e';
-  for (let i = 0; i < 8; i++) {
-    const gx = ((i * 130 + grassX) % (W + 60)) - 30;
-    const gy2 = roadTop + 4;
-    // left tuft
-    ctx.beginPath(); ctx.moveTo(gx, gy2 + 14);
-    ctx.quadraticCurveTo(gx - 5, gy2, gx - 2, gy2 - 10); ctx.fill();
-    ctx.beginPath(); ctx.moveTo(gx + 8, gy2 + 14);
-    ctx.quadraticCurveTo(gx + 6, gy2 - 2, gx + 10, gy2 - 12); ctx.fill();
-    // right tuft
-    const rx2 = W - gx;
-    ctx.beginPath(); ctx.moveTo(rx2, gy2 + 14);
-    ctx.quadraticCurveTo(rx2 - 5, gy2, rx2 - 2, gy2 - 10); ctx.fill();
-    ctx.beginPath(); ctx.moveTo(rx2 + 8, gy2 + 14);
-    ctx.quadraticCurveTo(rx2 + 6, gy2 - 2, rx2 + 10, gy2 - 12); ctx.fill();
+  // ── converging edge lines ──
+  ctx.strokeStyle = 'rgba(220,170,60,0.55)';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(tl.x, tl.y); ctx.lineTo(bl.x, bl.y); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(tr.x, tr.y); ctx.lineTo(br.x, br.y); ctx.stroke();
+
+  // ── center dashed line (scrolling, perspective-scaled) ──
+  // Draw dashes that get bigger as they approach viewer
+  const totalDashes = 12;
+  for (let i = 0; i < totalDashes; i++) {
+    const t0 = ((i / totalDashes) + dashOffset / (nearY - farY)) % 1;
+    const t1 = t0 + 0.035;
+    if (t1 > 1) continue;
+    const y0 = farY + (nearY - farY) * t0;
+    const y1 = farY + (nearY - farY) * t1;
+    const lw = 1 + t0 * 5;
+    ctx.strokeStyle = `rgba(240,200,60,${0.4 + t0 * 0.5})`;
+    ctx.lineWidth = lw;
+    ctx.beginPath(); ctx.moveTo(vx, y0); ctx.lineTo(vx, y1); ctx.stroke();
   }
 
-  // === pebbles ===
-  ctx.fillStyle = 'rgba(160,130,90,0.55)';
+  // ── mitti texture: scrolling dirt patches ──
+  const patchCount = 14;
+  for (let i = 0; i < patchCount; i++) {
+    const t = ((i / patchCount) + dashOffset * 0.004) % 1;
+    const py = farY + (nearY - farY) * t;
+    const hw = farHalf + (nearHalf - farHalf) * t;
+    const side = (i % 2 === 0) ? -1 : 1;
+    const px = vx + side * hw * (0.3 + (i % 3) * 0.18);
+    const pr = 3 + t * 14;
+    ctx.fillStyle = `rgba(80,45,5,${0.12 + t * 0.18})`;
+    ctx.beginPath();
+    ctx.ellipse(px, py, pr * 1.8, pr * 0.7, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // ── pebbles (perspective-scaled) ──
+  const pebbleData = [0.12,0.28,0.42,0.55,0.68,0.80,0.91];
+  pebbleData.forEach((bt, i) => {
+    const t = ((bt + dashOffset * 0.003) % 1);
+    const py = farY + (nearY - farY) * t;
+    const hw = farHalf + (nearHalf - farHalf) * t;
+    const side = (i % 2 === 0) ? -0.55 : 0.55;
+    const px = vx + side * hw * 0.6;
+    const pr = 2 + t * 7;
+    ctx.fillStyle = `rgba(150,110,50,${0.4 + t * 0.3})`;
+    ctx.beginPath();
+    ctx.ellipse(px, py, pr, pr * 0.6, i * 0.4, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // ── scrolling grass tufts on shoulders ──
+  ctx.fillStyle = '#2d8a28';
   for (let i = 0; i < 10; i++) {
-    const px = ((i * 97 + dashOffset * 0.6) % (W + 20));
-    const py = roadTop + roadH * (0.35 + (i % 3) * 0.18);
-    ctx.beginPath(); ctx.ellipse(px, py, 5, 3, i * 0.5, 0, Math.PI*2); ctx.fill();
+    const t = ((i / 10) + grassX * 0.002) % 1;
+    const py = farY + (nearY - farY) * t;
+    const hw = farHalf + (nearHalf - farHalf) * t;
+    const scale = 0.3 + t * 0.7;
+    // left tuft
+    const lx = vx - hw - 10 * scale;
+    ctx.beginPath();
+    ctx.moveTo(lx, py);
+    ctx.quadraticCurveTo(lx - 6*scale, py - 14*scale, lx - 2*scale, py - 20*scale);
+    ctx.quadraticCurveTo(lx + 4*scale, py - 14*scale, lx + 8*scale, py);
+    ctx.fillStyle = `rgba(50,160,40,${0.5 + t*0.4})`;
+    ctx.fill();
+    // right tuft
+    const rx2 = vx + hw + 10 * scale;
+    ctx.beginPath();
+    ctx.moveTo(rx2, py);
+    ctx.quadraticCurveTo(rx2 + 6*scale, py - 14*scale, rx2 + 2*scale, py - 20*scale);
+    ctx.quadraticCurveTo(rx2 - 4*scale, py - 14*scale, rx2 - 8*scale, py);
+    ctx.fillStyle = `rgba(50,160,40,${0.5 + t*0.4})`;
+    ctx.fill();
   }
 }
 
@@ -246,15 +325,16 @@ function drawRabbit() {
   const rx = R.x, ry = R.y;
   const rw = R.w, rh = R.h;
   const onGround = R.y >= rabbitGround() - 2;
+  void onGround;
 
   ctx.save();
   if (R.hit) { ctx.filter = 'brightness(3) saturate(0)'; }
 
   // shadow
   const shadowW = rw * 0.7 * (onGround ? 1 : 0.5);
-  ctx.fillStyle = 'rgba(30,80,30,0.22)';
+  ctx.fillStyle = 'rgba(60,30,5,0.28)';
   ctx.beginPath();
-  ctx.ellipse(rx + rw*0.5, GY + 4, shadowW*0.5, 6, 0, 0, Math.PI*2);
+  ctx.ellipse(rx + rw*0.5, RY + 4, shadowW*0.5, 6, 0, 0, Math.PI*2);
   ctx.fill();
 
   // ── animated legs ──
@@ -351,59 +431,49 @@ function drawRabbit() {
   ctx.restore();
 }
 
-// ── OBSTACLES (cactus style) ─────────────────────────────
+// ── OBSTACLES: small rock / log stumps on road ───────────
 function drawObstacle(o) {
-  const ox = o.x, oy = GY - o.h, ow = o.w, oh = o.h;
+  const ox = o.x;
+  const ow = o.w;
+  const oh = o.h;
+  const oy = RY - oh;   // sit on near ground line
 
-  // shadow
-  ctx.fillStyle = 'rgba(0,0,0,0.18)';
+  // shadow on road
+  ctx.fillStyle = 'rgba(0,0,0,0.22)';
   ctx.beginPath();
-  ctx.ellipse(ox + ow*0.5, GY + 3, ow*0.6, 5, 0, 0, Math.PI*2);
-  ctx.fill();
-
-  // main body
-  const cg = ctx.createLinearGradient(ox, oy, ox + ow, oy);
-  cg.addColorStop(0,   '#2e8c30');
-  cg.addColorStop(0.4, '#3db840');
-  cg.addColorStop(1,   '#1e6020');
-  ctx.fillStyle = cg;
-  ctx.beginPath();
-  ctx.roundRect(ox, oy, ow, oh, [ow*0.4, ow*0.4, 4, 4]);
+  ctx.ellipse(ox + ow*0.5, RY + 2, ow*0.7, 5, 0, 0, Math.PI*2);
   ctx.fill();
 
-  // highlight stripe
-  ctx.fillStyle = 'rgba(255,255,255,0.18)';
+  // rock body
+  const rg = ctx.createLinearGradient(ox, oy, ox + ow, oy + oh);
+  rg.addColorStop(0,   '#b0906a');
+  rg.addColorStop(0.4, '#8a6840');
+  rg.addColorStop(1,   '#5a3e18');
+  ctx.fillStyle = rg;
   ctx.beginPath();
-  ctx.roundRect(ox + ow*0.2, oy + oh*0.05, ow*0.25, oh*0.6, 4);
+  ctx.moveTo(ox + ow*0.15, oy + oh);
+  ctx.lineTo(ox,           oy + oh*0.55);
+  ctx.quadraticCurveTo(ox + ow*0.1, oy, ox + ow*0.45, oy);
+  ctx.quadraticCurveTo(ox + ow*0.9, oy, ox + ow, oy + oh*0.5);
+  ctx.lineTo(ox + ow*0.85, oy + oh);
+  ctx.closePath(); ctx.fill();
+
+  // highlight
+  ctx.fillStyle = 'rgba(255,230,180,0.22)';
+  ctx.beginPath();
+  ctx.ellipse(ox + ow*0.35, oy + oh*0.28, ow*0.18, oh*0.14, -0.3, 0, Math.PI*2);
   ctx.fill();
 
-  // arms
-  const armY = oy + oh * 0.35;
-  const armW = ow * 0.55, armH = ow * 0.55;
-  // left arm
-  ctx.fillStyle = '#3db840';
+  // crack lines
+  ctx.strokeStyle = 'rgba(60,30,5,0.4)'; ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.roundRect(ox - armW, armY, armW, armH*0.55, 4);
-  ctx.fill();
+  ctx.moveTo(ox + ow*0.5, oy + oh*0.15);
+  ctx.lineTo(ox + ow*0.42, oy + oh*0.55);
+  ctx.stroke();
   ctx.beginPath();
-  ctx.roundRect(ox - armW, armY - armH*0.4, armW*0.45, armH*0.5, 4);
-  ctx.fill();
-  // right arm
-  ctx.beginPath();
-  ctx.roundRect(ox + ow, armY, armW, armH*0.55, 4);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.roundRect(ox + ow + armW*0.55, armY - armH*0.4, armW*0.45, armH*0.5, 4);
-  ctx.fill();
-
-  // spines
-  ctx.strokeStyle = '#c8e840'; ctx.lineWidth = 1.5;
-  [[0.25,0.15],[0.75,0.12],[0.3,0.45],[0.7,0.42],[0.5,0.28]].forEach(([fx,fy]) => {
-    ctx.beginPath();
-    ctx.moveTo(ox + ow*fx, oy + oh*fy);
-    ctx.lineTo(ox + ow*fx - 5, oy + oh*fy - 8);
-    ctx.stroke();
-  });
+  ctx.moveTo(ox + ow*0.65, oy + oh*0.2);
+  ctx.lineTo(ox + ow*0.72, oy + oh*0.6);
+  ctx.stroke();
 }
 
 // ── SCORE HUD ────────────────────────────────────────────
@@ -447,12 +517,21 @@ function loop() {
   drawHills();
   drawTrees(frame * speed * 0.5);
   drawRoad();
+  // horizon fog strip
+  const fog = ctx.createLinearGradient(0, GY - 18, 0, GY + 18);
+  fog.addColorStop(0, 'rgba(200,235,255,0)');
+  fog.addColorStop(0.5, 'rgba(200,235,255,0.38)');
+  fog.addColorStop(1, 'rgba(200,235,255,0)');
+  ctx.fillStyle = fog;
+  ctx.fillRect(0, GY - 18, W, 36);
 
   // ── rabbit physics ──
   R.vy += GRAVITY;
   R.y  += R.vy;
   const gnd = rabbitGround();
   if (R.y >= gnd) { R.y = gnd; R.vy = 0; R.jumps = MAX_JUMPS; }
+  // keep rabbit on road (between road edges at RY)
+  R.x = W * 0.14;
 
   // leg animation — only when on ground
   if (R.y >= gnd - 2) {
@@ -473,20 +552,20 @@ function loop() {
   }
 
   // ── move & check obstacles ──
-  const rLeft  = R.x + R.w * 0.18;
-  const rRight = R.x + R.w * 0.82;
-  const rTop   = R.y + R.h * 0.12;
-  const rBot   = R.y + R.h * 0.88;
+  const rLeft  = R.x + R.w * 0.22;
+  const rRight = R.x + R.w * 0.78;
+  const rTop   = R.y + R.h * 0.15;
+  const rBot   = R.y + R.h * 0.90;
 
   for (let i = obstacles.length - 1; i >= 0; i--) {
     const o = obstacles[i];
     o.x -= speed;
 
-    const oLeft  = o.x - 2;
-    const oRight = o.x + o.w + 2;
-    const oTop   = GY - o.h;
+    const oLeft  = o.x + 2;
+    const oRight = o.x + o.w - 2;
+    const oTop   = RY - o.h;
 
-    if (rRight > oLeft && rLeft < oRight && rBot > oTop && rTop < GY) {
+    if (rRight > oLeft && rLeft < oRight && rBot > oTop && rTop < RY) {
       gameOver(); return;
     }
     if (!o.scored && o.x + o.w < R.x) {
@@ -523,5 +602,11 @@ drawSky(); drawSun();
 drawCloud(W*0.15, H*0.12, 1);
 drawCloud(W*0.55, H*0.22, 0.65);
 drawHills(); drawTrees(0); drawRoad();
+// horizon fog
+const fog0 = ctx.createLinearGradient(0, GY-18, 0, GY+18);
+fog0.addColorStop(0,'rgba(200,235,255,0)');
+fog0.addColorStop(0.5,'rgba(200,235,255,0.38)');
+fog0.addColorStop(1,'rgba(200,235,255,0)');
+ctx.fillStyle=fog0; ctx.fillRect(0,GY-18,W,36);
 
 })();
