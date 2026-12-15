@@ -9,6 +9,8 @@ const {
 } = require("../src/modules/jhandiMunda/jhandiMunda.service");
 const {
   EVENT_NAME,
+  FORCE_WINNER_EVENT,
+  FORCE_WINNER_UPDATED_EVENT,
   PLACE_BETS_SEC,
   ANIMATION_SEC,
   WAIT_SEC,
@@ -36,6 +38,92 @@ test("normalizeSymbol maps symbol names and 1..6 numbers", () => {
   assert.equal(normalizeSymbol("flag"), 6);
   assert.equal(normalizeSymbol("jhandi"), 6);
   assert.equal(normalizeSymbol("munda"), 5);
+});
+
+test("JhandiMundaSocket accepts exactly 3 forced dice shapes and can clear the force", () => {
+  const fakeIo = {
+    on() {},
+    of() { return { on() {} }; },
+    to() {
+      return { emit() {} };
+    },
+  };
+  const sock = createJhandiMundaSocket(fakeIo, { autoStart: false });
+
+  const result = sock.setForcedWinner({ shapes: ["spade", "heart", "flag"] });
+  assert.equal(result.success, true);
+  assert.deepEqual(result.forced_numbers, [1, 4, 6]);
+  assert.equal(result.winner, null);
+  assert.deepEqual(sock.getState().forced_dice, [1, 4, 6]);
+
+  const invalid = sock.setForcedWinner({ shapes: ["spade"] });
+  assert.equal(invalid.success, false);
+
+  const cleared = sock.clearForcedWinner();
+  assert.equal(cleared.success, true);
+  assert.equal(sock.getState().forced_winner, null);
+  sock.stop();
+});
+
+test("JhandiMunda force socket event requires admin token and returns the forced winner", async () => {
+  const namespaceHandlers = {};
+  const socketHandlers = {};
+  const socketEvents = [];
+  let settleOptions;
+  const namespace = {
+    on(event, handler) {
+      namespaceHandlers[event] = handler;
+    },
+  };
+  const fakeIo = {
+    on() {},
+    of() { return namespace; },
+    to() { return { emit() {} }; },
+  };
+  const socket = {
+    id: "admin-socket",
+    handshake: { auth: { token: `23|${"a".repeat(80)}` } },
+    on(event, handler) {
+      socketHandlers[event] = handler;
+    },
+    emit(event, payload) {
+      socketEvents.push({ event, payload });
+    },
+    join() {},
+  };
+  const sock = createJhandiMundaSocket(fakeIo, {
+    autoStart: true,
+    service: {
+      async settleRound(options) {
+        settleOptions = options;
+        const rolled = rollSixDice(options.forcedSymbol);
+        return { ...rolled };
+      },
+    },
+    authService: {
+      async getUserForToken() {
+        return { id: 1, role_id: 1, verification: 2 };
+      },
+    },
+  });
+  namespaceHandlers.connection(socket);
+
+  let acknowledgement;
+  await socketHandlers[FORCE_WINNER_EVENT](
+    { shapes: ["heart", "heart", "spade"] },
+    (response) => { acknowledgement = response; },
+  );
+
+  assert.equal(acknowledgement.success, true);
+  assert.equal(acknowledgement.winner, "heart");
+  assert.deepEqual(acknowledgement.dice, [4, 4, 1]);
+  assert.ok(socketEvents.some((event) =>
+    event.event === FORCE_WINNER_UPDATED_EVENT && event.payload.winner === "heart"));
+  assert.equal(sock.getState().forced_winning_symbol, "heart");
+  for (let second = 0; second < 14; second += 1) await sock.tick();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(settleOptions.forcedSymbol, [4, 4, 1]);
+  sock.stop();
 });
 
 test("JhandiMundaSocket runs 24s cycle (15s PLACE_BETS -> 7s ANIMATION -> 2s RESULT_WAIT -> PLACE_BETS) on 1 single event", async () => {

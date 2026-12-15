@@ -5,6 +5,7 @@ const authenticate = require("../../middleware/authenticate");
 const requireAdmin = require("../../middleware/requireAdmin");
 const { API_ROUTES } = require("../../config/apiRoutes");
 const controller = require("./admin.controller");
+const jhandiMundaController = require("../jhandiMunda/jhandiMunda.controller");
 const HorseRaceAdminController = require("../horseRace/controllers/admin.controller");
 const chickenController = require("../chicken/chicken.controller");
 const stackTowerController = require("../stackTower/stackTower.controller");
@@ -115,6 +116,14 @@ router.put("/admin/mlm-levels/:id", authenticate, requireAdmin, controller.saveM
 router.patch("/admin/mlm-levels/:id", authenticate, requireAdmin, controller.saveMlmLevel);
 router.delete("/admin/mlm-levels/:id", authenticate, requireAdmin, controller.deleteMlmLevel);
 router.get(API_ROUTES.admin.mlmLevelUser, authenticate, requireAdmin, controller.getMlmLevels);
+
+// Jhandi Munda Timer Configuration
+router.get("/admin/jhandi-munda/timer", authenticate, requireAdmin, jhandiMundaController.getTimer);
+router.post("/admin/jhandi-munda/timer", authenticate, requireAdmin, jhandiMundaController.updateTimer);
+router.put("/admin/jhandi-munda/timer", authenticate, requireAdmin, jhandiMundaController.updateTimer);
+router.get("/admin/jhandi-munda/bets", authenticate, requireAdmin, jhandiMundaController.adminLiveBets);
+router.post("/admin/jhandi-munda/force", authenticate, requireAdmin, jhandiMundaController.adminSetForce);
+router.post("/admin/jhandi-munda/control", authenticate, requireAdmin, jhandiMundaController.adminSetForce);
 
 // Salary Management & Records (GET with search / user_id, pagination & POST to issue salary)
 router.get(API_ROUTES.admin.salaryList, authenticate, requireAdmin, controller.getSalaryList);

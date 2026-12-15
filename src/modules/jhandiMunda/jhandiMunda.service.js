@@ -7,6 +7,9 @@ const AppError = require("../../shared/errors/AppError");
 const JHANDI_MUNDA_GAME_ID = 29;
 const BETS_TABLE = "jhandi_munda_bets";
 const RESULTS_TABLE = "jhandi_munda_results";
+const SETTINGS_TABLE = "jhandi_munda_settings";
+const DICE_COUNT = 3;
+const COIN_AMOUNTS = Object.freeze([10, 50, 100, 500, 1000, 5000]);
 
 const SYMBOLS = Object.freeze({
   1: "spade",
@@ -33,19 +36,30 @@ function symbolName(num) {
   return SYMBOLS[Number(num)] || null;
 }
 
-function rollSixDice(forcedSymbol = null) {
-  const dice = Array.from({ length: 6 }, () => randomInt(1, 7));
-  const forcedNum = normalizeSymbol(forcedSymbol);
-  if (forcedNum) {
-    // Ensure the forced symbol appears at least 2 times
-    let currentMatches = dice.filter((d) => d === forcedNum).length;
-    let idx = 0;
-    while (currentMatches < 2 && idx < dice.length) {
-      if (dice[idx] !== forcedNum) {
-        dice[idx] = forcedNum;
-        currentMatches += 1;
+function rollSixDice(forcedInput = null) {
+  let dice = Array.from({ length: DICE_COUNT }, () => randomInt(1, 7));
+
+  if (Array.isArray(forcedInput) && forcedInput.length > 0) {
+    const parsedShapes = forcedInput.map(normalizeSymbol).filter(Boolean);
+    if (parsedShapes.length > 0) {
+      dice = Array.from(
+        { length: DICE_COUNT },
+        (_, i) => parsedShapes[i] ?? parsedShapes[parsedShapes.length - 1],
+      );
+    }
+  } else {
+    const forcedNum = normalizeSymbol(forcedInput);
+    if (forcedNum) {
+      // Ensure the forced symbol appears at least 2 times in the 3 dice
+      let currentMatches = dice.filter((d) => d === forcedNum).length;
+      let idx = 0;
+      while (currentMatches < 2 && idx < dice.length) {
+        if (dice[idx] !== forcedNum) {
+          dice[idx] = forcedNum;
+          currentMatches += 1;
+        }
+        idx += 1;
       }
-      idx += 1;
     }
   }
 
@@ -123,6 +137,18 @@ class JhandiMundaService {
           INDEX idx_jm_res_created (created_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
+      await pool.execute(`
+        CREATE TABLE IF NOT EXISTS ${SETTINGS_TABLE} (
+          id INT NOT NULL PRIMARY KEY DEFAULT 1,
+          place_bet_time INT NOT NULL DEFAULT 15,
+          animation_time INT NOT NULL DEFAULT 7,
+          wait_time INT NOT NULL DEFAULT 2,
+          updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+      await pool.execute(
+        `INSERT IGNORE INTO ${SETTINGS_TABLE} (id, place_bet_time, animation_time, wait_time) VALUES (1, 15, 7, 2)`,
+      );
       this.tablesReady = true;
     } catch {
       // Allow mock pools without DDL support
@@ -450,12 +476,122 @@ class JhandiMundaService {
     });
     return { status: 200, data };
   }
+
+  async getTimerConfig() {
+    const pool = this.poolProvider();
+    await this.ensureTables(pool);
+    try {
+      const [rows] = await pool.execute(
+        `SELECT place_bet_time, animation_time, wait_time FROM ${SETTINGS_TABLE} WHERE id = 1 LIMIT 1`,
+      );
+      if (rows.length > 0) {
+        return {
+          place_bet_time: Math.max(5, Number(rows[0].place_bet_time || 15)),
+          animation_time: Math.max(1, Number(rows[0].animation_time || 7)),
+          wait_time: Math.max(1, Number(rows[0].wait_time || 2)),
+        };
+      }
+    } catch {
+      // Fallback to defaults
+    }
+    return { place_bet_time: 15, animation_time: 7, wait_time: 2 };
+  }
+
+  async updateTimerConfig({ place_bet_time, placeBetTime, animation_time, animationTime, wait_time, waitTime } = {}) {
+    const current = await this.getTimerConfig();
+    const rawPlace = place_bet_time ?? placeBetTime;
+    const rawAnim = animation_time ?? animationTime;
+    const rawWait = wait_time ?? waitTime;
+
+    const nextPlace = rawPlace !== undefined ? Number(rawPlace) : current.place_bet_time;
+    const nextAnim = rawAnim !== undefined ? Number(rawAnim) : current.animation_time;
+    const nextWait = rawWait !== undefined ? Number(rawWait) : current.wait_time;
+
+    if (!Number.isInteger(nextPlace) || nextPlace < 5 || nextPlace > 300) {
+      throw new AppError(400, "VALIDATION_ERROR", "place_bet_time must be an integer between 5 and 300 seconds.");
+    }
+    if (!Number.isInteger(nextAnim) || nextAnim < 1 || nextAnim > 60) {
+      throw new AppError(400, "VALIDATION_ERROR", "animation_time must be an integer between 1 and 60 seconds.");
+    }
+    if (!Number.isInteger(nextWait) || nextWait < 1 || nextWait > 60) {
+      throw new AppError(400, "VALIDATION_ERROR", "wait_time must be an integer between 1 and 60 seconds.");
+    }
+
+    const pool = this.poolProvider();
+    await this.ensureTables(pool);
+    await pool.execute(
+      `INSERT INTO ${SETTINGS_TABLE} (id, place_bet_time, animation_time, wait_time)
+       VALUES (1, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         place_bet_time = VALUES(place_bet_time),
+         animation_time = VALUES(animation_time),
+         wait_time = VALUES(wait_time)`,
+      [nextPlace, nextAnim, nextWait],
+    );
+    return {
+      place_bet_time: nextPlace,
+      animation_time: nextAnim,
+      wait_time: nextWait,
+    };
+  }
+
+  async getBetPool(games_no) {
+    const pool = this.poolProvider();
+    await this.ensureTables(pool);
+    const shapes = {};
+    const byNumber = {};
+    for (let i = 1; i <= 6; i += 1) {
+      const sym = SYMBOLS[i];
+      const entry = { number: i, symbol: sym, amount: 0, bet_count: 0 };
+      shapes[sym] = entry;
+      byNumber[i] = entry;
+    }
+
+    let totalAmount = 0;
+    let totalBets = 0;
+    if (games_no) {
+      try {
+        const [rows] = await pool.execute(
+          `SELECT number, COALESCE(SUM(amount), 0) AS total_amount, COUNT(id) AS bet_count
+           FROM ${BETS_TABLE}
+           WHERE games_no = ? AND status = 0
+           GROUP BY number`,
+          [String(games_no)],
+        );
+        for (const r of rows) {
+          const num = Number(r.number);
+          const sym = SYMBOLS[num];
+          if (sym && shapes[sym]) {
+            const amt = Number(Number(r.total_amount || 0).toFixed(2));
+            const cnt = Number(r.bet_count || 0);
+            shapes[sym].amount = amt;
+            shapes[sym].bet_count = cnt;
+            totalAmount += amt;
+            totalBets += cnt;
+          }
+        }
+      } catch {
+        // Ignore if table/pool mock doesn't match
+      }
+    }
+
+    return {
+      games_no: games_no ? String(games_no) : null,
+      total_amount: Number(totalAmount.toFixed(2)),
+      total_bets: totalBets,
+      shapes,
+      by_number: byNumber,
+    };
+  }
 }
 
 module.exports = {
   JHANDI_MUNDA_GAME_ID,
   BETS_TABLE,
   RESULTS_TABLE,
+  SETTINGS_TABLE,
+  DICE_COUNT,
+  COIN_AMOUNTS,
   SYMBOLS,
   JhandiMundaService,
   normalizeSymbol,
