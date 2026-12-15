@@ -262,6 +262,7 @@ class LegacyApiService {
       { game: "Dragon Tiger", table: "dragon_tiger_bets", userColumn: "userid", winColumn: "win_amount" },
       { game: "Andar Bahar", table: "andar_bahar_bets", userColumn: "userid", winColumn: "win_amount" },
       { game: "7 Up Down", table: "seven_up_down_bets", userColumn: "userid", winColumn: "win_amount" },
+      { game: "Jhandi Munda", table: "jhandi_munda_bets", userColumn: "userid", winColumn: "win_amount" },
       { game: "Jackpot", table: "jackpot_bets", userColumn: "userid", winColumn: "win_amount" },
       { game: "Chicken Road Game", table: "chicken_bets", userColumn: "user_id", winColumn: "win_amount" },
       { game: "Aviator Game", table: "aviator_bet", userColumn: "uid", winColumn: "win" },
