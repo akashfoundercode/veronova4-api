@@ -19,9 +19,10 @@ const FORCE_WINNER_UPDATED_EVENT = "jhandi_munda:force_winner_updated";
 const ROOM_NAME = "jhandi_munda";
 
 const PLACE_BETS_SEC = 15;
+const BETS_CLOSED_SEC = 5;
 const ANIMATION_SEC = 7;
 const WAIT_SEC = 2;
-const CYCLE_SEC = PLACE_BETS_SEC + ANIMATION_SEC + WAIT_SEC; // 24s
+const CYCLE_SEC = PLACE_BETS_SEC + BETS_CLOSED_SEC + ANIMATION_SEC + WAIT_SEC; // 29s
 
 let activeInstance = null;
 
@@ -69,7 +70,7 @@ function createJhandiMundaSocket(io, {
   }
 
   function getCycleSec() {
-    return placeBetsSec + animationSec + waitSec;
+    return placeBetsSec + BETS_CLOSED_SEC + animationSec + waitSec;
   }
 
   function getPhaseAndRemaining(sec) {
@@ -79,10 +80,16 @@ function createJhandiMundaSocket(io, {
         timeRemainingSec: placeBetsSec - sec,
       };
     }
-    if (sec < placeBetsSec + animationSec) {
+    if (sec < placeBetsSec + BETS_CLOSED_SEC) {
+      return {
+        phase: "BETS_CLOSED",
+        timeRemainingSec: placeBetsSec + BETS_CLOSED_SEC - sec,
+      };
+    }
+    if (sec < placeBetsSec + BETS_CLOSED_SEC + animationSec) {
       return {
         phase: "ANIMATION",
-        timeRemainingSec: placeBetsSec + animationSec - sec,
+        timeRemainingSec: placeBetsSec + BETS_CLOSED_SEC + animationSec - sec,
       };
     }
     return {
@@ -109,6 +116,7 @@ function createJhandiMundaSocket(io, {
       cycleSeconds: getCycleSec(),
       durations: {
         placeBets: placeBetsSec,
+        betsClosed: BETS_CLOSED_SEC,
         animation: animationSec,
         wait: waitSec,
       },
@@ -530,6 +538,7 @@ module.exports = {
   FORCE_WINNER_UPDATED_EVENT,
   ROOM_NAME,
   PLACE_BETS_SEC,
+  BETS_CLOSED_SEC,
   ANIMATION_SEC,
   WAIT_SEC,
   CYCLE_SEC,

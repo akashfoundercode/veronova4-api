@@ -3,6 +3,7 @@
 const AppError = require("../../shared/errors/AppError");
 const { JHANDI_MUNDA_GAME_ID, COIN_AMOUNTS, SYMBOLS, JhandiMundaService } = require("./jhandiMunda.service");
 const {
+  BETS_CLOSED_SEC,
   getJhandiMundaSocketState,
   refreshJhandiMundaBetPool,
   updateJhandiMundaTimerConfig,
@@ -40,9 +41,10 @@ async function getState(_req, res) {
       game_id: JHANDI_MUNDA_GAME_ID,
       phase: "PLACE_BETS",
       timeRemainingSec: cfg.place_bet_time,
-      cycleSeconds: cfg.place_bet_time + cfg.animation_time + cfg.wait_time,
+      cycleSeconds: cfg.place_bet_time + BETS_CLOSED_SEC + cfg.animation_time + cfg.wait_time,
       durations: {
         placeBets: cfg.place_bet_time,
+        betsClosed: BETS_CLOSED_SEC,
         animation: cfg.animation_time,
         wait: cfg.wait_time,
       },
@@ -70,7 +72,10 @@ async function placeBet(req, res) {
       amount: body.amount ?? body.coins ?? body.betAmount ?? body.bet_amount,
     });
     refreshJhandiMundaBetPool().catch(() => {});
-    return res.status(200).json(result);
+    return res.status(200).json({
+      ...result,
+      bet_closed_time: BETS_CLOSED_SEC,
+    });
   } catch (error) {
     if (error instanceof AppError) return responseError(res, error.statusCode, error.message);
     throw error;

@@ -13,6 +13,7 @@ const {
   FORCE_WINNER_EVENT,
   FORCE_WINNER_UPDATED_EVENT,
   PLACE_BETS_SEC,
+  BETS_CLOSED_SEC,
   ANIMATION_SEC,
   WAIT_SEC,
   CYCLE_SEC,
@@ -164,11 +165,12 @@ test("JhandiMunda force socket event requires admin token and returns the forced
   sock.stop();
 });
 
-test("JhandiMundaSocket runs 24s cycle (15s PLACE_BETS -> 7s ANIMATION -> 2s RESULT_WAIT -> PLACE_BETS) on 1 single event", async () => {
+test("JhandiMundaSocket runs a 29s cycle with a 5s BETS_CLOSED phase", async () => {
   assert.equal(PLACE_BETS_SEC, 15);
+  assert.equal(BETS_CLOSED_SEC, 5);
   assert.equal(ANIMATION_SEC, 7);
   assert.equal(WAIT_SEC, 2);
-  assert.equal(CYCLE_SEC, 24);
+  assert.equal(CYCLE_SEC, 29);
 
   const emitted = [];
   const fakeIo = {
@@ -199,6 +201,11 @@ test("JhandiMundaSocket runs 24s cycle (15s PLACE_BETS -> 7s ANIMATION -> 2s RES
   assert.equal(sock.getState().timeRemainingSec, 15);
 
   for (let i = 0; i < 15; i += 1) await sock.tick();
+  assert.equal(sock.getState().phase, "BETS_CLOSED");
+  assert.equal(sock.getState().timeRemainingSec, BETS_CLOSED_SEC);
+  assert.equal(sock.getState().durations.betsClosed, BETS_CLOSED_SEC);
+
+  for (let i = 0; i < BETS_CLOSED_SEC; i += 1) await sock.tick();
   assert.equal(sock.getState().phase, "ANIMATION");
   assert.equal(sock.getState().timeRemainingSec, 7);
   assert.deepEqual(sock.getState().dice, [4, 4, 1]);
