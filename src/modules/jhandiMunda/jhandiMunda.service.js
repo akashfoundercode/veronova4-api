@@ -464,14 +464,23 @@ class JhandiMundaService {
       const dice = JSON.parse(r.dice_json || "[]");
       const winningSymbols = JSON.parse(r.winning_symbols || "[]");
       const topWin = winningSymbols[0] || null;
+      const multiplier = Number(topWin?.multiplier ?? topWin?.matches ?? 0);
       return {
         ...r,
         dice,
         dice_symbols: dice.map((d) => SYMBOLS[Number(d)]).filter(Boolean),
+        dice_details: dice.map((number) => ({
+          number: Number(number),
+          name: SYMBOLS[Number(number)] ?? null,
+        })),
         counts: JSON.parse(r.counts_json || "{}"),
         winning_symbols: winningSymbols,
         winning_symbol: topWin ? topWin.symbol : null,
+        winning_symbol_number: topWin ? Number(topWin.number) : null,
+        winning_symbol_name: topWin?.symbol ?? null,
         winning_symbol_names: winningSymbols.map((w) => w.symbol),
+        multiplier,
+        multiplier_text: multiplier > 0 ? `${multiplier}x` : null,
       };
     });
     return { status: 200, data };

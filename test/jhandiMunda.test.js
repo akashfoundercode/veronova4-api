@@ -266,3 +266,29 @@ test("JhandiMundaService places, cancels, and fetches history from dedicated tab
   assert.equal(hist.rows.length, 1);
   assert.deepEqual(hist.rows[0].dice, [4, 4, 1, 2, 3, 6]);
 });
+
+test("JhandiMundaService recent results include all dice names and the winning multiplier", async () => {
+  const svc = new JhandiMundaService(() => ({
+    async execute() {
+      return [[{
+        id: 8,
+        games_no: "3002",
+        dice_json: "[4,4,1]",
+        counts_json: "{\"1\":1,\"2\":0,\"3\":0,\"4\":2,\"5\":0,\"6\":0}",
+        winning_symbols: "[{\"number\":4,\"symbol\":\"heart\",\"matches\":2,\"multiplier\":2}]",
+      }], []];
+    },
+  }));
+
+  const results = await svc.getResults();
+  const [result] = results.data;
+  assert.deepEqual(result.dice, [4, 4, 1]);
+  assert.deepEqual(result.dice_details, [
+    { number: 4, name: "heart" },
+    { number: 4, name: "heart" },
+    { number: 1, name: "spade" },
+  ]);
+  assert.equal(result.winning_symbol_name, "heart");
+  assert.equal(result.multiplier, 2);
+  assert.equal(result.multiplier_text, "2x");
+});
