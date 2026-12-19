@@ -1,6 +1,7 @@
 "use strict";
 
 const { getPool } = require("../../config/database");
+const { AndarBaharService } = require("./andarBahar.service");
 
 const NAMESPACE = "/andar-bahar";
 const ROOM = "andar_bahar";
@@ -108,6 +109,7 @@ let activeInstance = null;
 
 function createAndarBaharSocket(io, { autoStart = true, poolProvider = getPool } = {}) {
   const nsp = io.of(NAMESPACE);
+  const service = new AndarBaharService(poolProvider);
   let timer = null;
 
   const state = {
@@ -135,6 +137,15 @@ function createAndarBaharSocket(io, { autoStart = true, poolProvider = getPool }
       nextWait: NEXT_WAIT_SEC,
     },
   };
+
+  poolProvider().execute(
+    "SELECT games_no FROM betlogs WHERE game_id = 13 ORDER BY id ASC LIMIT 1",
+  ).then(([rows]) => {
+    if (rows[0]?.games_no) {
+      state.roundId = String(rows[0].games_no);
+      broadcast();
+    }
+  }).catch((err) => console.error("[AndarBaharSocket] round init skipped:", err.message));
 
   function getPayload() {
     return {
@@ -182,13 +193,22 @@ function createAndarBaharSocket(io, { autoStart = true, poolProvider = getPool }
           roundData.joker.code,
         ],
       );
+      await service.settleRound(13, {
+        forcedResult: roundData.winner === "A" ? 1 : 2,
+        periodOverride: roundData.roundId,
+      });
     } catch (err) {
       console.error("[AndarBaharSocket] DB save skipped:", err.message);
     }
   }
 
   function startNewRound() {
-    state.roundId = String(BigInt(state.roundId) + 1n);
+    const currentRound = BigInt(state.roundId);
+    state.roundId = String(currentRound + 1n);
+    poolProvider().execute(
+      "UPDATE betlogs SET games_no = ? WHERE game_id = 13",
+      [state.roundId],
+    ).catch((err) => console.error("[AndarBaharSocket] round sync skipped:", err.message));
     state.phase = "PLACE_BETS";
     state.timeRemainingSec = PLACE_BETS_SEC;
     state.canPlaceBet = true;

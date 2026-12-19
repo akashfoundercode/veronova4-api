@@ -33,12 +33,38 @@ class AndarBaharService {
 
   async placeBets({ userid, game_id, bets, chargeCommission = false }) {
     assertAndarBaharGameId(game_id);
+    await this.ensureAndarBaharOptions();
     return this.commonBetService.placeBets({
       userid,
       game_id: ANDAR_BAHAR_GAME_ID,
       bets,
       chargeCommission,
     });
+  }
+
+  async ensureAndarBaharOptions() {
+    await this.commonBetService.ensureGameTables(this.poolProvider());
+    const pool = this.poolProvider();
+    await pool.execute(
+      "INSERT IGNORE INTO virtual_games (game_id, name, number, actual_number, multiplier) VALUES (?, 'Andar', '1', 1, 2.00)",
+      [ANDAR_BAHAR_GAME_ID],
+    );
+    await pool.execute(
+      "INSERT IGNORE INTO virtual_games (game_id, name, number, actual_number, multiplier) VALUES (?, 'Bahar', '2', 2, 2.00)",
+      [ANDAR_BAHAR_GAME_ID],
+    );
+
+    const [logRows] = await pool.execute(
+      "SELECT id FROM betlogs WHERE game_id = ? LIMIT 1",
+      [ANDAR_BAHAR_GAME_ID],
+    );
+    if (logRows.length === 0) {
+      const period = await this.commonBetService.getCurrentPeriod(ANDAR_BAHAR_GAME_ID);
+      await pool.execute(
+        "INSERT INTO betlogs (game_id, games_no, number, amount) VALUES (?, ?, '1', 0), (?, ?, '2', 0)",
+        [ANDAR_BAHAR_GAME_ID, period, ANDAR_BAHAR_GAME_ID, period],
+      );
+    }
   }
 
   async getBetHistory(options) {
@@ -76,7 +102,7 @@ class AndarBaharService {
     return this.commonBetService.getLastResult(gameId);
   }
 
-  async settleRound(gameId) {
+  async settleRound(gameId, { forcedResult = null, periodOverride = null } = {}) {
     assertAndarBaharGameId(gameId);
 
     await this.commonBetService.ensureGameTables(this.poolProvider());
@@ -85,6 +111,12 @@ class AndarBaharService {
     try {
       await connection.beginTransaction();
       transactionStarted = true;
+      if (periodOverride !== null) {
+        await connection.execute(
+          "UPDATE betlogs SET games_no = ? WHERE game_id = ?",
+          [String(periodOverride), ANDAR_BAHAR_GAME_ID],
+        );
+      }
       const [logRows] = await connection.execute(
         "SELECT games_no, number, amount FROM betlogs WHERE game_id = ? ORDER BY id ASC FOR UPDATE",
         [ANDAR_BAHAR_GAME_ID],
@@ -108,6 +140,9 @@ class AndarBaharService {
         [gameNo, ANDAR_BAHAR_GAME_ID],
       );
       let result = Number(adminResults[0]?.number);
+      if (forcedResult !== null) {
+        result = Number(forcedResult);
+      }
       if (adminResults.length > 0 && !Number.isInteger(result)) {
         throw new AppError(409, "INVALID_ADMIN_RESULT", "The configured Andar Bahar result is invalid.");
       }
