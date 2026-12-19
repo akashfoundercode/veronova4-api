@@ -10,7 +10,7 @@ function responseError(res, status, message) {
 }
 
 function assertAuthenticatedUser(req, res, userid) {
-  if (Number(userid) !== Number(req.user.id)) {
+  if (Number(userid) !== Number(req.user?.id)) {
     res.status(403).json({
       status: 403,
       message: "The userid does not match the authenticated account.",
@@ -54,7 +54,7 @@ async function placeSharedBet(req, res) {
 }
 
 async function betHistory(req, res) {
-  const body = req.body ?? {};
+  const body = { ...(req.query ?? {}), ...(req.body ?? {}) };
   if (!assertAuthenticatedUser(req, res, body.userid)) return;
   const limit = body.limit === undefined || body.limit === "" ? 10000 : Number(body.limit);
   const offset = body.offset === undefined || body.offset === "" ? 0 : Number(body.offset);
