@@ -18,6 +18,17 @@ const STATIC_PLAYERS = [
   { name: "Deepak_M", avatar: "/images/avatars/8.png", baseWin: 11800, rounds: 43 },
 ];
 
+function normalizeSide(input) {
+  const val = String(input ?? "").trim().toLowerCase();
+  if (val === "1" || val === "a" || val === "andar") {
+    return { number: 1, side: "A", label: "Andar" };
+  }
+  if (val === "2" || val === "b" || val === "bahar") {
+    return { number: 2, side: "B", label: "Bahar" };
+  }
+  return null;
+}
+
 // 1. Ranking API: GET /api/andar-bahar/ranking
 router.get("/andar-bahar/ranking", (req, res) => {
   const limit = Math.min(Number(req.query.limit) || 10, 50);
@@ -47,12 +58,150 @@ router.get("/andar-bahar/ranking", (req, res) => {
 router.get("/andar-bahar/state", (_req, res) => {
   const sock = getAndarBaharSocket();
   if (!sock) {
-    return res.status(503).json({ status: 503, message: "Andar Bahar socket not initialized" });
+    return res.status(503).json({
+      status: 503,
+      success: false,
+      message: "Andar Bahar socket not initialized",
+    });
   }
-  return res.status(200).json({ status: 200, data: sock.getState() });
+  return res.status(200).json({ status: 200, success: true, data: sock.getState() });
 });
 
-// 3. Cancel Bet (sirf PLACE_BETS phase me allowed): POST /api/andar-bahar/cancel-bet
+// 3. Dedicated Place Bet API (single ya multiple): POST /api/andar-bahar/bet
+router.post("/andar-bahar/bet", async (req, res, next) => {
+  try {
+    const sock = getAndarBaharSocket();
+    const currentState = sock ? sock.getState() : null;
+
+    if (!currentState || !currentState.can_place_bet) {
+      return res.status(400).json({
+        status: 400,
+        success: false,
+        message: "Betting is closed for this round.",
+      });
+    }
+
+    const userid = Number(req.body.userid || req.body.user_id || req.user?.id);
+    if (!userid) {
+      return res.status(400).json({
+        status: 400,
+        success: false,
+        message: "The userid field is required.",
+      });
+    }
+
+    const rawBets = Array.isArray(req.body.bets)
+      ? req.body.bets
+      : Array.isArray(req.body.json)
+        ? req.body.json
+        : [{ number: req.body.number ?? req.body.side, amount: req.body.amount }];
+
+    const parsedBets = [];
+    let totalAmount = 0;
+
+    for (const item of rawBets) {
+      const normalized = normalizeSide(item.number ?? item.side);
+      const amount = Number(item.amount);
+      if (!normalized) {
+        return res.status(400).json({
+          status: 400,
+          success: false,
+          message: "Invalid side/number. Use 1/A/andar or 2/B/bahar.",
+        });
+      }
+      if (!Number.isFinite(amount) || amount < 1) {
+        return res.status(400).json({
+          status: 400,
+          success: false,
+          message: "Bet amount must be at least 1.",
+        });
+      }
+      parsedBets.push({ ...normalized, amount });
+      totalAmount += amount;
+    }
+
+    const roundId = String(req.body.round_id || req.body.games_no || currentState.round_id);
+    const pool = getPool();
+    const conn = await pool.getConnection();
+
+    try {
+      await conn.beginTransaction();
+
+      const [userRows] = await conn.execute(
+        "SELECT id, wallet, recharge, status FROM users WHERE id = ? FOR UPDATE",
+        [userid],
+      );
+      if (!userRows.length) {
+        await conn.rollback();
+        return res.status(404).json({
+          status: 404,
+          success: false,
+          message: "User not found.",
+        });
+      }
+
+      const user = userRows[0];
+      if (Number(user.status) === 0) {
+        await conn.rollback();
+        return res.status(403).json({
+          status: 403,
+          success: false,
+          message: "Account is suspended.",
+        });
+      }
+      if (Number(user.wallet) < totalAmount) {
+        await conn.rollback();
+        return res.status(400).json({
+          status: 400,
+          success: false,
+          message: "Insufficient funds!",
+        });
+      }
+
+      await conn.execute(
+        "UPDATE users SET wallet = wallet - ?, recharge = GREATEST(0, recharge - ?) WHERE id = ?",
+        [totalAmount, totalAmount, userid],
+      );
+
+      const placed = [];
+      for (const bet of parsedBets) {
+        const [result] = await conn.execute(
+          `INSERT INTO bets (userid, amount, commission, trade_amount, number, game_id, games_no, status, created_at)
+           VALUES (?, ?, 0, ?, ?, 13, ?, 0, NOW())`,
+          [userid, bet.amount, bet.amount, bet.number, roundId],
+        );
+        placed.push({
+          id: result.insertId,
+          side: bet.side,
+          side_label: bet.label,
+          number: bet.number,
+          amount: bet.amount,
+        });
+      }
+
+      await conn.commit();
+
+      return res.status(200).json({
+        status: 200,
+        success: true,
+        message: "Bet placed successfully.",
+        round_id: roundId,
+        total_amount: totalAmount,
+        balance: Number((Number(user.wallet) - totalAmount).toFixed(2)),
+        bets: placed,
+      });
+    } catch (err) {
+      await conn.rollback();
+      throw err;
+    } finally {
+      conn.release();
+    }
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 4. Cancel Bet (sirf PLACE_BETS phase me allowed): POST /api/andar-bahar/cancel-bet
 router.post("/andar-bahar/cancel-bet", async (req, res, next) => {
   try {
     const sock = getAndarBaharSocket();
@@ -64,10 +213,14 @@ router.post("/andar-bahar/cancel-bet", async (req, res, next) => {
       });
     }
 
-    const userid = Number(req.body.userid || req.user?.id);
+    const userid = Number(req.body.userid || req.body.user_id || req.user?.id);
     const gamesNo = String(req.body.round_id || req.body.games_no || sock.getState().round_id);
     if (!userid) {
-      return res.status(400).json({ status: 400, message: "The userid field is required." });
+      return res.status(400).json({
+        status: 400,
+        success: false,
+        message: "The userid field is required.",
+      });
     }
 
     const pool = getPool();
@@ -80,7 +233,11 @@ router.post("/andar-bahar/cancel-bet", async (req, res, next) => {
       );
       if (!rows.length) {
         await conn.rollback();
-        return res.status(404).json({ status: 404, message: "No active bet found to cancel." });
+        return res.status(404).json({
+          status: 404,
+          success: false,
+          message: "No active bet found to cancel.",
+        });
       }
 
       const refundAmount = rows.reduce((sum, r) => sum + Number(r.amount || 0), 0);
@@ -111,7 +268,7 @@ router.post("/andar-bahar/cancel-bet", async (req, res, next) => {
   }
 });
 
-// 4. Bet History API: GET /api/andar-bahar/bet-history?userid=13&limit=20
+// 5. Bet History API: GET /api/andar-bahar/bet-history?userid=13&limit=20
 router.all("/andar-bahar/bet-history", async (req, res, next) => {
   try {
     const userid = Number(req.query.userid || req.body?.userid || req.user?.id);
@@ -119,7 +276,11 @@ router.all("/andar-bahar/bet-history", async (req, res, next) => {
     const pool = getPool();
 
     if (!userid) {
-      return res.status(400).json({ status: 400, message: "The userid field is required." });
+      return res.status(400).json({
+        status: 400,
+        success: false,
+        message: "The userid field is required.",
+      });
     }
 
     const [rows] = await pool.execute(
@@ -161,8 +322,8 @@ router.all("/andar-bahar/bet-history", async (req, res, next) => {
       status: 200,
       success: true,
       total_rounds: Number(countRow?.total_rounds || 0),
-      last_5_results: last5Results,               // ["A", "B", "A", "A", "B"]
-      last_5_results_text: last5Results.join(","), // "A,B,A,A,B"
+      last_5_results: last5Results,
+      last_5_results_text: last5Results.join(","),
       data: history,
     });
   } catch (err) {
