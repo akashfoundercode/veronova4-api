@@ -14,6 +14,10 @@ const { socketService: horseRaceSocketService } = require("./modules/horseRace/s
 const { raceEngine: horseRaceEngine } = require("./modules/horseRace/services/raceEngine");
 const { isHorseDatabaseConfigured } = require("./modules/horseRace/config/database");
 const { ensureAllTables } = require("./config/schemaBootstrap");
+const { createAndarBaharSocket } = require("./modules/andarBahar/andarBahar.socket");
+const andarBaharSocket = createAndarBaharSocket(io);
+// ... httpServer.on("close", ...) ke andar:
+if (andarBaharSocket) andarBaharSocket.stop();
 
 process.on("unhandledRejection", (reason) => {
   console.error("[Process] Unhandled Rejection:", reason);

@@ -29,6 +29,8 @@ const paymentRoutes = require("./modules/payment/payment.routes");
 const authenticate = require("./middleware/authenticate");
 const errorHandler = require("./middleware/errorHandler");
 const notFound = require("./middleware/notFound");
+const andarBaharRoutes = require("./modules/andarBahar/andarBahar.routes");
+
 
 const app = express();
 
@@ -113,11 +115,15 @@ app.use(API_PREFIX, jackpotRoutes);
 app.use(API_PREFIX, stackTowerRoutes);
 app.use("/api/stack-tower", stackTowerRoutes);
 app.use("/stack-tower", stackTowerRoutes);
+// ...
+app.use(API_PREFIX, andarBaharRoutes);
+app.use(andarBaharRoutes);
 app.use(stackTowerRoutes);
 app.use(API_PREFIX, otpRoutes);
 app.use("/api/otp", otpRoutes);
 app.use("/otp", otpRoutes);
 app.use(otpRoutes);
+
 app.use(API_PREFIX, agencyRoutes);
 app.use(agencyRoutes);
 app.use(
@@ -138,5 +144,6 @@ app.use(horseRaceRoutes);
 app.use(API_V1_PREFIX, apiRoutes);
 app.use(notFound);
 app.use(errorHandler);
+
 
 module.exports = app;
