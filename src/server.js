@@ -10,14 +10,11 @@ const { createPlinkoSocket } = require("./modules/plinko/plinko.socket");
 const { createDragonTigerSocket } = require("./modules/dragonTiger/dragonTiger.socket");
 const { createSevenUpDownSocket } = require("./modules/sevenUpDown/sevenUpDown.socket");
 const { createJhandiMundaSocket } = require("./modules/jhandiMunda/jhandiMunda.socket");
+const { createAndarBaharSocket } = require("./modules/andarBahar/andarBahar.socket");
 const { socketService: horseRaceSocketService } = require("./modules/horseRace/services/socket.service");
 const { raceEngine: horseRaceEngine } = require("./modules/horseRace/services/raceEngine");
 const { isHorseDatabaseConfigured } = require("./modules/horseRace/config/database");
 const { ensureAllTables } = require("./config/schemaBootstrap");
-const { createAndarBaharSocket } = require("./modules/andarBahar/andarBahar.socket");
-const andarBaharSocket = createAndarBaharSocket(io);
-// ... httpServer.on("close", ...) ke andar:
-if (andarBaharSocket) andarBaharSocket.stop();
 
 process.on("unhandledRejection", (reason) => {
   console.error("[Process] Unhandled Rejection:", reason);
@@ -52,6 +49,7 @@ const io = new Server(httpServer, {
 io.engine.on("connection_error", (err) => {
   console.error(`[Socket.IO] Engine connection error (${err.code}): ${err.message}`);
 });
+
 const aviatorSocket = createAviatorSocket(io);
 const wingoSocket = createWingoSocket(io);
 const stackTowerSocket = createStackTowerSocket(io);
@@ -59,6 +57,7 @@ const plinkoSocket = createPlinkoSocket(io);
 const dragonTigerSocket = createDragonTigerSocket(io);
 const sevenUpDownSocket = createSevenUpDownSocket(io);
 const jhandiMundaSocket = createJhandiMundaSocket(io);
+const andarBaharSocket = createAndarBaharSocket(io);
 horseRaceSocketService.initialize(io);
 
 httpServer.on("close", () => {
@@ -69,6 +68,7 @@ httpServer.on("close", () => {
   if (dragonTigerSocket) dragonTigerSocket.stop();
   if (sevenUpDownSocket) sevenUpDownSocket.stop();
   if (jhandiMundaSocket) jhandiMundaSocket.stop();
+  if (andarBaharSocket) andarBaharSocket.stop();
   horseRaceSocketService.stop();
   horseRaceEngine.stop();
 });
