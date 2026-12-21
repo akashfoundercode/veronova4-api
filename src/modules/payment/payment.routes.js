@@ -127,6 +127,45 @@ router.get(["/get_reseller_info", "/get-reseller-info"], async (_req, res) => {
     },
   });
 });
+router.get(["/notification", "/notification/:id", "/notifications", "/notifications/:id"], async (req, res) => {
+  const userId = Number(req.params?.id ?? req.query?.userid ?? req.query?.user_id ?? 0);
+  try {
+    const pool = require("../../config/database").getPool();
+    let rows = [];
+    try {
+      const [result] = await pool.execute(
+        "SELECT * FROM notifications WHERE userid = ? OR userid IS NULL OR userid = 0 ORDER BY id DESC LIMIT 50",
+        [userId],
+      );
+      rows = result;
+    } catch {
+      try {
+        const [result] = await pool.execute(
+          "SELECT * FROM notifications WHERE user_id = ? OR user_id IS NULL OR user_id = 0 ORDER BY id DESC LIMIT 50",
+          [userId],
+        );
+        rows = result;
+      } catch {
+        const [result] = await pool.execute("SELECT * FROM notifications ORDER BY id DESC LIMIT 50");
+        rows = result;
+      }
+    }
+    return res.status(200).json({
+      status: 200,
+      success: true,
+      message: rows.length ? "Data found" : "No Data found",
+      data: rows,
+    });
+  } catch {
+    return res.status(200).json({
+      status: 200,
+      success: true,
+      message: "No Data found",
+      data: [],
+    });
+  }
+});
+
 router.get("/extra_first_deposit_bonus", controller.extraFirstDepositBonus);
 router.post("/extra_first_deposit_bonus", controller.extraFirstDepositBonus);
 router.get("/extra-first-deposit-bonus", controller.extraFirstDepositBonus);

@@ -199,7 +199,7 @@ async function withdraw(req, res) {
   }
 
   const result = await service.withdraw({ user_id, account_id, amount, type });
-  return res.status(result.status || 200).json(result);
+  return res.status(result.status === 400 ? 200 : result.status || 200).json(result);
 }
 
 // 15. Deposit History
@@ -210,7 +210,7 @@ async function depositHistory(req, res) {
     return res.status(400).json({ status: 400, message: "The user id field is required." });
   }
   const result = await service.depositHistory(q);
-  return res.status(result.status || 200).json(result);
+  return res.status(result.status === 400 ? 200 : result.status || 200).json(result);
 }
 
 // 16. Withdraw History
@@ -221,7 +221,7 @@ async function withdrawHistory(req, res) {
     return res.status(400).json({ status: 400, message: "The user id field is required." });
   }
   const result = await service.withdrawHistory(q);
-  return res.status(result.status || 200).json(result);
+  return res.status(result.status === 400 ? 200 : result.status || 200).json(result);
 }
 
 // 17. Account View (matching Laravel PublicApiController@Account_view)
@@ -246,7 +246,7 @@ async function accountView(req, res) {
     return res.status(400).json({ status: 400, message: "The user id field is required." });
   }
   const result = await service.accountView(userId);
-  return res.status(result.status || 200).json(result);
+  return res.status(result.status === 400 ? 200 : result.status || 200).json(result);
 }
 
 // 18. Add Account (matching Laravel PublicApiController@add_account)
@@ -285,7 +285,7 @@ async function addAccount(req, res) {
     branch,
     upi_id,
   });
-  return res.status(result.status || 200).json(result);
+  return res.status(result.status === 400 ? 200 : result.status || 200).json(result);
 }
 
 // 18b. Update Account (/api/account_update/:id)
@@ -328,7 +328,7 @@ async function accountUpdate(req, res) {
     branch,
     upi_id,
   });
-  return res.status(result.status || 200).json(result);
+  return res.status(result.status === 400 ? 200 : result.status || 200).json(result);
 }
 
 // 19. Get IFSC Details (Razorpay IFSC lookup)
@@ -433,7 +433,7 @@ async function giftAuraPayin(req, res) {
     redirect_url,
     req,
   });
-  return res.status(result.status || 200).json(result);
+  return res.status(result.status === 400 ? 200 : result.status || 200).json(result);
 }
 
 async function giftAuraStatus(req, res) {
@@ -478,7 +478,7 @@ async function vipLevel(req, res) {
     return res.status(400).json({ status: 400, message: "The userid field must be a number." });
   }
   const result = await service.getVipLevels(userid);
-  return res.status(result.status || 200).json(result);
+  return res.status(result.status === 400 ? 200 : result.status || 200).json(result);
 }
 
 // 26. VIP Level History (/api/vip_level_history)
@@ -500,7 +500,7 @@ async function vipLevelHistory(req, res) {
     offset: req.query?.offset ?? req.body?.offset,
     createdAt: req.query?.created_at ?? req.body?.created_at,
   });
-  return res.status(result.status || 200).json(result);
+  return res.status(result.status === 400 ? 200 : result.status || 200).json(result);
 }
 
 // 27. VIP Reward Claim (/api/add_money)
