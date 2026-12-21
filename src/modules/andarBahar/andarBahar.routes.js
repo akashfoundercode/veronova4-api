@@ -139,6 +139,10 @@ router.post("/andar-bahar/bet", authenticate, async (req, res, next) => {
       };
     });
 
+    if (sock?.notifyBetChanged) {
+      await sock.notifyBetChanged();
+    }
+
     return res.status(200).json({
       status: 200,
       success: true,
@@ -208,6 +212,10 @@ router.post("/andar-bahar/cancel-bet", authenticate, async (req, res, next) => {
         [refundAmount, refundAmount, userid],
       );
       await conn.commit();
+
+      if (sock?.notifyBetChanged) {
+        await sock.notifyBetChanged();
+      }
 
       return res.status(200).json({
         status: 200,
@@ -287,6 +295,119 @@ router.all("/andar-bahar/bet-history", authenticate, async (req, res, next) => {
   } catch (err) {
     next(err);
   }
+});
+
+// 6. Live Bets Pool API: GET /api/andar-bahar/live-bets
+router.get("/andar-bahar/live-bets", (_req, res) => {
+  const sock = getAndarBaharSocket();
+  if (!sock) {
+    return res.status(503).json({
+      status: 503,
+      success: false,
+      message: "Andar Bahar socket not initialized",
+    });
+  }
+  return res.status(200).json({
+    status: 200,
+    success: true,
+    data: sock.getLiveBets(),
+  });
+});
+
+// 7. Force Winner API: POST /api/andar-bahar/force-winner
+router.post("/andar-bahar/force-winner", async (req, res, next) => {
+  try {
+    const sock = getAndarBaharSocket();
+    if (!sock) {
+      return res.status(503).json({
+        status: 503,
+        success: false,
+        message: "Andar Bahar socket not initialized",
+      });
+    }
+
+    const input = req.body?.winner ?? req.body?.side ?? req.body?.number ?? req.body?.choice ?? req.body?.result;
+    const outcome = sock.setForcedWinner(input);
+    if (!outcome.success) {
+      return res.status(400).json({
+        status: 400,
+        success: false,
+        message: outcome.message,
+      });
+    }
+
+    // Persist in admin_winner_results as well so any DB-level result/settle flow stays consistent
+    if (outcome.forced_winner) {
+      try {
+        const number = outcome.forced_winner === "A" ? 1 : 2;
+        await service.addAdminResult({
+          gameid: 13,
+          gamesno: outcome.round_id,
+          number,
+        });
+      } catch (err) {
+        console.error("[AndarBaharRoutes] admin_winner_results save skipped:", err.message);
+      }
+    }
+
+    return res.status(200).json({
+      status: 200,
+      success: true,
+      message: outcome.forced_winner
+        ? `Forced winner set to ${outcome.forced_winner_label} (${outcome.forced_winner})`
+        : "Forced winner cleared",
+      ...outcome,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 8. Get / Update Phase Timers API: GET & POST /api/andar-bahar/timer
+router.get("/andar-bahar/timer", (_req, res) => {
+  const sock = getAndarBaharSocket();
+  if (!sock) {
+    return res.status(503).json({
+      status: 503,
+      success: false,
+      message: "Andar Bahar socket not initialized",
+    });
+  }
+  const current = sock.getState();
+  return res.status(200).json({
+    status: 200,
+    success: true,
+    phase: current.phase,
+    time_remaining_sec: current.time_remaining_sec,
+    durations: current.durations,
+  });
+});
+
+router.post("/andar-bahar/timer", (req, res) => {
+  const sock = getAndarBaharSocket();
+  if (!sock) {
+    return res.status(503).json({
+      status: 503,
+      success: false,
+      message: "Andar Bahar socket not initialized",
+    });
+  }
+
+  const outcome = sock.setDurations(req.body ?? {});
+  if (!outcome.success) {
+    return res.status(400).json({
+      status: 400,
+      success: false,
+      message: outcome.message,
+    });
+  }
+
+  return res.status(200).json({
+    status: 200,
+    success: true,
+    message: "Andar Bahar timers updated successfully.",
+    ...outcome,
+  });
 });
 
 module.exports = router;

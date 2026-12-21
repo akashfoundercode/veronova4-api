@@ -6,14 +6,40 @@ const { AndarBaharService } = require("./andarBahar.service");
 const NAMESPACE = "/andar-bahar";
 const ROOM = "andar_bahar";
 const EVENT_NAME = "andar_bahar_state";
+const LIVE_BETS_EVENT = "andar_bahar:live_bets";
+const FORCE_WINNER_EVENT = "andar_bahar:force_winner";
 
-const PLACE_BETS_SEC = 15;
-const BETS_STOPPED_SEC = 5;
-const RESULT_POPUP_SEC = 3;
-const NEXT_WAIT_SEC = 2;
+const DEFAULT_PLACE_BETS_SEC = 15;
+const DEFAULT_BETS_STOPPED_SEC = 5;
+const DEFAULT_RESULT_POPUP_SEC = 3;
+const DEFAULT_NEXT_WAIT_SEC = 2;
 const CARD_DEAL_SEC = 1; // har card deal hone ka time (seconds me)
 const MIN_ANIMATION_SEC = 2;
 const MAX_ANIMATION_SEC = 15;
+
+function normalizeWinnerInput(input) {
+  let raw = input;
+  if (raw && typeof raw === "object") {
+    raw = raw.winner ?? raw.side ?? raw.number ?? raw.choice ?? raw.result;
+  }
+  if (raw === null || raw === undefined || String(raw).trim() === "" || String(raw).trim().toLowerCase() === "none" || String(raw).trim().toLowerCase() === "clear") {
+    return null;
+  }
+  const val = String(raw).trim().toLowerCase();
+  if (val === "1" || val === "a" || val === "andar") return "A";
+  if (val === "2" || val === "b" || val === "bahar") return "B";
+  return undefined;
+}
+
+function createEmptyBetPool(roundId) {
+  return {
+    round_id: roundId ? String(roundId) : null,
+    total_amount: 0,
+    total_bets: 0,
+    andar: { number: 1, side: "A", label: "Andar", amount: 0, bet_count: 0 },
+    bahar: { number: 2, side: "B", label: "Bahar", amount: 0, bet_count: 0 },
+  };
+}
 
 const SUITS = ["spades", "hearts", "clubs", "diamonds"];
 const RANKS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
@@ -116,10 +142,11 @@ function createAndarBaharSocket(io, { autoStart = true, poolProvider = getPool }
     gameId: 13,
     roundId: `${Date.now()}`,
     phase: "PLACE_BETS", // PLACE_BETS | BETS_STOPPED | ANIMATION | RESULT_POPUP | NEXT_WAIT
-    timeRemainingSec: PLACE_BETS_SEC,
-    betTimeRemaining: PLACE_BETS_SEC,
+    timeRemainingSec: DEFAULT_PLACE_BETS_SEC,
+    betTimeRemaining: DEFAULT_PLACE_BETS_SEC,
     canPlaceBet: true,
     canCancelBet: true,
+    forcedWinner: null, // "A" | "B" | null
     joker: null,
     winner: null,
     winnerLabel: null,
@@ -130,22 +157,87 @@ function createAndarBaharSocket(io, { autoStart = true, poolProvider = getPool }
     totalCardsDealt: 0,
     animationDurationSec: 0,
     last5Results: [], // e.g. ["A", "B", "A", "A", "B"]
+    betPool: createEmptyBetPool(null),
     durations: {
-      placeBets: PLACE_BETS_SEC,
-      betsStopped: BETS_STOPPED_SEC,
-      resultPopup: RESULT_POPUP_SEC,
-      nextWait: NEXT_WAIT_SEC,
+      placeBets: DEFAULT_PLACE_BETS_SEC,
+      betsStopped: DEFAULT_BETS_STOPPED_SEC,
+      resultPopup: DEFAULT_RESULT_POPUP_SEC,
+      nextWait: DEFAULT_NEXT_WAIT_SEC,
     },
   };
+
+  state.betPool = createEmptyBetPool(state.roundId);
 
   poolProvider().execute(
     "SELECT games_no FROM betlogs WHERE game_id = 13 ORDER BY id ASC LIMIT 1",
   ).then(([rows]) => {
     if (rows[0]?.games_no) {
       state.roundId = String(rows[0].games_no);
-      broadcast();
+      refreshBetPool().then(() => {
+        broadcast();
+        broadcastLiveBets();
+      }).catch(() => {});
     }
   }).catch((err) => console.error("[AndarBaharSocket] round init skipped:", err.message));
+
+  async function refreshBetPool() {
+    try {
+      const pool = poolProvider();
+      const [rows] = await pool.execute(
+        `SELECT number, COALESCE(SUM(amount), 0) AS total_amount, COUNT(*) AS bet_count
+         FROM andar_bahar_bets
+         WHERE game_id = 13 AND games_no = ? AND status = 0
+         GROUP BY number`,
+        [String(state.roundId)],
+      );
+      const nextPool = createEmptyBetPool(state.roundId);
+      for (const row of rows) {
+        const num = Number(row.number);
+        const amt = Number(row.total_amount || 0);
+        const cnt = Number(row.bet_count || 0);
+        if (num === 1) {
+          nextPool.andar.amount = amt;
+          nextPool.andar.bet_count = cnt;
+        } else if (num === 2) {
+          nextPool.bahar.amount = amt;
+          nextPool.bahar.bet_count = cnt;
+        }
+        nextPool.total_amount += amt;
+        nextPool.total_bets += cnt;
+      }
+      state.betPool = nextPool;
+    } catch (err) {
+      console.error("[AndarBaharSocket] bet pool refresh skipped:", err.message);
+    }
+    return state.betPool;
+  }
+
+  function getLiveBetsPayload() {
+    return {
+      game_id: state.gameId,
+      round_id: state.roundId,
+      phase: state.phase,
+      time_remaining_sec: state.timeRemainingSec,
+      andar_amount: state.betPool.andar.amount,
+      andar_bet_count: state.betPool.andar.bet_count,
+      bahar_amount: state.betPool.bahar.amount,
+      bahar_bet_count: state.betPool.bahar.bet_count,
+      total_amount: state.betPool.total_amount,
+      total_bets: state.betPool.total_bets,
+      bet_pool: state.betPool,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  function broadcastLiveBets(targetSocket = null) {
+    const payload = getLiveBetsPayload();
+    if (targetSocket) {
+      targetSocket.emit(LIVE_BETS_EVENT, payload);
+      return payload;
+    }
+    nsp.to(ROOM).emit(LIVE_BETS_EVENT, payload);
+    return payload;
+  }
 
   function getPayload() {
     return {
@@ -157,6 +249,8 @@ function createAndarBaharSocket(io, { autoStart = true, poolProvider = getPool }
       can_place_bet: state.phase === "PLACE_BETS",
       can_cancel_bet: state.phase === "PLACE_BETS",
       joker: state.joker,
+      forced_winner: state.forcedWinner,
+      forced_winner_label: state.forcedWinner === "A" ? "Andar" : state.forcedWinner === "B" ? "Bahar" : null,
       winner: state.phase === "RESULT_POPUP" || state.phase === "NEXT_WAIT" ? state.winner : null,
       winner_label: state.phase === "RESULT_POPUP" || state.phase === "NEXT_WAIT" ? state.winnerLabel : null,
       total_cards_dealt: state.totalCardsDealt,
@@ -172,6 +266,7 @@ function createAndarBaharSocket(io, { autoStart = true, poolProvider = getPool }
         : state.dealOrder.slice(0, state.revealedCount).filter((d) => d.side === "B").map((d) => d.card),
       last_5_results: state.last5Results,
       last_5_results_text: state.last5Results.join(","),
+      bet_pool: state.betPool,
       durations: state.durations,
     };
   }
@@ -210,9 +305,10 @@ function createAndarBaharSocket(io, { autoStart = true, poolProvider = getPool }
       [state.roundId],
     ).catch((err) => console.error("[AndarBaharSocket] round sync skipped:", err.message));
     state.phase = "PLACE_BETS";
-    state.timeRemainingSec = PLACE_BETS_SEC;
+    state.timeRemainingSec = state.durations.placeBets;
     state.canPlaceBet = true;
     state.canCancelBet = true;
+    state.forcedWinner = null;
     state.joker = null;
     state.winner = null;
     state.winnerLabel = null;
@@ -222,6 +318,28 @@ function createAndarBaharSocket(io, { autoStart = true, poolProvider = getPool }
     state.revealedCount = 0;
     state.totalCardsDealt = 0;
     state.animationDurationSec = 0;
+    state.betPool = createEmptyBetPool(state.roundId);
+    broadcastLiveBets();
+  }
+
+  async function resolveForcedWinnerForRound() {
+    if (state.forcedWinner === "A" || state.forcedWinner === "B") {
+      return state.forcedWinner;
+    }
+    try {
+      const [rows] = await poolProvider().execute(
+        "SELECT number FROM admin_winner_results WHERE gamesno = ? AND gameId = 13 ORDER BY id DESC LIMIT 1",
+        [String(state.roundId)],
+      );
+      if (rows.length > 0) {
+        const num = Number(rows[0].number);
+        if (num === 1) return "A";
+        if (num === 2) return "B";
+      }
+    } catch (err) {
+      console.error("[AndarBaharSocket] admin winner check skipped:", err.message);
+    }
+    return null;
   }
 
   async function tick() {
@@ -233,7 +351,7 @@ function createAndarBaharSocket(io, { autoStart = true, poolProvider = getPool }
       // Match milte hi (ya animation duration complete hote hi) turant RESULT_POPUP pe jao
       if (state.revealedCount >= state.dealOrder.length || state.timeRemainingSec <= 0) {
         state.phase = "RESULT_POPUP";
-        state.timeRemainingSec = RESULT_POPUP_SEC;
+        state.timeRemainingSec = state.durations.resultPopup;
         state.last5Results = [state.winner, ...state.last5Results].slice(0, 5);
         await persistRoundSummary(state);
         broadcast();
@@ -250,11 +368,12 @@ function createAndarBaharSocket(io, { autoStart = true, poolProvider = getPool }
 
     if (state.phase === "PLACE_BETS") {
       state.phase = "BETS_STOPPED";
-      state.timeRemainingSec = BETS_STOPPED_SEC;
+      state.timeRemainingSec = state.durations.betsStopped;
       state.canPlaceBet = false;
       state.canCancelBet = false;
     } else if (state.phase === "BETS_STOPPED") {
-      const dealt = generateRoundCards();
+      const forced = await resolveForcedWinnerForRound();
+      const dealt = generateRoundCards(forced);
       state.phase = "ANIMATION";
       state.joker = dealt.joker;
       state.winner = dealt.winner;
@@ -268,7 +387,7 @@ function createAndarBaharSocket(io, { autoStart = true, poolProvider = getPool }
       state.timeRemainingSec = dealt.animationDurationSec;
     } else if (state.phase === "RESULT_POPUP") {
       state.phase = "NEXT_WAIT";
-      state.timeRemainingSec = NEXT_WAIT_SEC;
+      state.timeRemainingSec = state.durations.nextWait;
     } else if (state.phase === "NEXT_WAIT") {
       startNewRound();
     }
@@ -276,9 +395,93 @@ function createAndarBaharSocket(io, { autoStart = true, poolProvider = getPool }
     broadcast();
   }
 
+  function setForcedWinner(input) {
+    const normalized = normalizeWinnerInput(input);
+    if (normalized === undefined) {
+      return {
+        success: false,
+        message: "Invalid winner. Use 'andar' ('A' / 1), 'bahar' ('B' / 2), or null to clear.",
+      };
+    }
+    state.forcedWinner = normalized;
+    broadcast();
+    return {
+      success: true,
+      round_id: state.roundId,
+      forced_winner: state.forcedWinner,
+      forced_winner_label: state.forcedWinner === "A" ? "Andar" : state.forcedWinner === "B" ? "Bahar" : null,
+    };
+  }
+
+  function setDurations(input = {}) {
+    const next = { ...state.durations };
+    const placeBets = input.placeBets ?? input.place_bets_sec ?? input.place_bets;
+    const betsStopped = input.betsStopped ?? input.bets_stopped_sec ?? input.bets_stopped ?? input.bet_closed_sec ?? input.betClosed;
+    const resultPopup = input.resultPopup ?? input.result_popup_sec ?? input.result_popup;
+    const nextWait = input.nextWait ?? input.next_wait_sec ?? input.next_wait;
+
+    if (placeBets !== undefined) {
+      const val = Number(placeBets);
+      if (!Number.isInteger(val) || val < 3 || val > 300) {
+        return { success: false, message: "placeBets must be an integer between 3 and 300 seconds." };
+      }
+      next.placeBets = val;
+    }
+    if (betsStopped !== undefined) {
+      const val = Number(betsStopped);
+      if (!Number.isInteger(val) || val < 1 || val > 120) {
+        return { success: false, message: "betsStopped must be an integer between 1 and 120 seconds." };
+      }
+      next.betsStopped = val;
+    }
+    if (resultPopup !== undefined) {
+      const val = Number(resultPopup);
+      if (!Number.isInteger(val) || val < 1 || val > 60) {
+        return { success: false, message: "resultPopup must be an integer between 1 and 60 seconds." };
+      }
+      next.resultPopup = val;
+    }
+    if (nextWait !== undefined) {
+      const val = Number(nextWait);
+      if (!Number.isInteger(val) || val < 1 || val > 60) {
+        return { success: false, message: "nextWait must be an integer between 1 and 60 seconds." };
+      }
+      next.nextWait = val;
+    }
+
+    state.durations = next;
+    const applyNow = Boolean(input.applyNow ?? input.apply_now);
+    if (applyNow) {
+      if (state.phase === "PLACE_BETS") state.timeRemainingSec = next.placeBets;
+      else if (state.phase === "BETS_STOPPED") state.timeRemainingSec = next.betsStopped;
+      else if (state.phase === "RESULT_POPUP") state.timeRemainingSec = next.resultPopup;
+      else if (state.phase === "NEXT_WAIT") state.timeRemainingSec = next.nextWait;
+    }
+    broadcast();
+    return {
+      success: true,
+      durations: state.durations,
+      phase: state.phase,
+      time_remaining_sec: state.timeRemainingSec,
+    };
+  }
+
+  async function notifyBetChanged() {
+    await refreshBetPool();
+    broadcastLiveBets();
+    broadcast();
+    return getLiveBetsPayload();
+  }
+
   nsp.on("connection", (socket) => {
     socket.join(ROOM);
     socket.emit(EVENT_NAME, getPayload());
+    socket.emit(LIVE_BETS_EVENT, getLiveBetsPayload());
+
+    socket.on(FORCE_WINNER_EVENT, (payload, ack) => {
+      const result = setForcedWinner(payload);
+      if (typeof ack === "function") ack(result);
+    });
   });
 
   if (autoStart) {
@@ -289,6 +492,10 @@ function createAndarBaharSocket(io, { autoStart = true, poolProvider = getPool }
 
   activeInstance = {
     getState: getPayload,
+    getLiveBets: getLiveBetsPayload,
+    notifyBetChanged,
+    setForcedWinner,
+    setDurations,
     tick,
     stop() {
       if (timer) {
@@ -308,6 +515,8 @@ function getAndarBaharSocket() {
 module.exports = {
   NAMESPACE,
   EVENT_NAME,
+  LIVE_BETS_EVENT,
+  FORCE_WINNER_EVENT,
   createAndarBaharSocket,
   getAndarBaharSocket,
 };
