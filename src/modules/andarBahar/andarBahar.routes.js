@@ -297,8 +297,8 @@ router.all("/andar-bahar/bet-history", authenticate, async (req, res, next) => {
   }
 });
 
-// 6. Live Bets Pool API: GET /api/andar-bahar/live-bets
-router.get("/andar-bahar/live-bets", (_req, res) => {
+// 6. Live Bets Pool API: GET /api/andar-bahar/live-bets (or /api/andar_bahar/live-bets)
+router.get(["/andar-bahar/live-bets", "/andar_bahar/live-bets"], (_req, res) => {
   const sock = getAndarBaharSocket();
   if (!sock) {
     return res.status(503).json({
@@ -314,8 +314,8 @@ router.get("/andar-bahar/live-bets", (_req, res) => {
   });
 });
 
-// 7. Force Winner API: POST /api/andar-bahar/force-winner
-router.post("/andar-bahar/force-winner", async (req, res, next) => {
+// 7. Force Winner API: POST /api/andar-bahar/force-winner (or /api/andar_bahar/force-winner)
+router.post(["/andar-bahar/force-winner", "/andar_bahar/force-winner"], async (req, res, next) => {
   try {
     const sock = getAndarBaharSocket();
     if (!sock) {
@@ -363,8 +363,8 @@ router.post("/andar-bahar/force-winner", async (req, res, next) => {
   }
 });
 
-// 8. Get / Update Phase Timers API: GET & POST /api/andar-bahar/timer
-router.get("/andar-bahar/timer", (_req, res) => {
+// 8. Get / Update Phase Timers API: GET & POST/PUT/PATCH /api/andar-bahar/timer (or /api/andar_bahar/timer)
+router.get(["/andar-bahar/timer", "/andar_bahar/timer"], (_req, res) => {
   const sock = getAndarBaharSocket();
   if (!sock) {
     return res.status(503).json({
@@ -383,7 +383,9 @@ router.get("/andar-bahar/timer", (_req, res) => {
   });
 });
 
-router.post("/andar-bahar/timer", (req, res) => {
+router.route(["/andar-bahar/timer", "/andar_bahar/timer"]).post(handleUpdateTimer).put(handleUpdateTimer).patch(handleUpdateTimer);
+
+function handleUpdateTimer(req, res) {
   const sock = getAndarBaharSocket();
   if (!sock) {
     return res.status(503).json({
@@ -408,6 +410,6 @@ router.post("/andar-bahar/timer", (req, res) => {
     message: "Andar Bahar timers updated successfully.",
     ...outcome,
   });
-});
+}
 
 module.exports = router;
