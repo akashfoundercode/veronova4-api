@@ -5,10 +5,12 @@ const { getPool } = require("../../config/database");
 const AppError = require("../../shared/errors/AppError");
 const { getPlinkoSocket, generateSimulatedBet } = require("./plinko.socket");
 
-function validateBet({ userid, game_id, amount, type }, minimumAmount) {
+function validateBet({ userid, game_id, gameId: altGameId, amount, bet_amount, type, risk }, minimumAmount) {
   const userId = Number(userid);
-  const gameId = Number(game_id);
-  const betAmount = Number(amount);
+  const rawGameId = game_id ?? altGameId ?? 11;
+  const gameId = Number(rawGameId);
+  const betAmount = Number(amount ?? bet_amount);
+  const betType = type ?? risk ?? 1;
   if (!Number.isInteger(userId) || userId < 1) {
     throw new AppError(400, "VALIDATION_ERROR", "The userid field is required.");
   }
@@ -22,10 +24,10 @@ function validateBet({ userid, game_id, amount, type }, minimumAmount) {
       `Bet placed minimum ${minimumAmount} rupees`,
     );
   }
-  if (type === undefined || type === null || String(type).trim() === "") {
+  if (betType === undefined || betType === null || String(betType).trim() === "") {
     throw new AppError(400, "VALIDATION_ERROR", "The type field is required.");
   }
-  return { userId, gameId, betAmount, type };
+  return { userId, gameId, betAmount, type: betType };
 }
 
 function makeOrderId(date = new Date()) {
@@ -311,15 +313,6 @@ class PlinkoService {
         throw new AppError(400, "USER_NOT_FOUND", "Failed to get data of user!");
       }
 
-      const [activeBets] = await connection.execute(
-        `SELECT id FROM plinko_bets
-         WHERE userid = ? AND status = 0
-         ORDER BY id DESC LIMIT 1 FOR UPDATE`,
-        [userId],
-      );
-      if (activeBets.length > 0) {
-        throw new AppError(400, "ACTIVE_BET_EXISTS", "Already Bet placed");
-      }
       if (Number(users[0].wallet) < betAmount) {
         throw new AppError(400, "INSUFFICIENT_FUNDS", "Insufficient balance");
       }
