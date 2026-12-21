@@ -8,6 +8,38 @@ const { getPool } = require("../../config/database");
 const USER_TOKEN_TYPE = "App\\Models\\User";
 const ADMIN_TOKEN_TYPE = "App\\Models\\Admin";
 
+async function insertPersonalAccessToken(connection, { tokenableType, tokenableId, name, tokenHash }) {
+  const safeName = name === "AdminApp" ? "AdminApp" : "UserApp";
+  try {
+    const [insertResult] = await connection.execute(
+      `INSERT INTO personal_access_tokens
+        (tokenable_type, tokenable_id, name, token, abilities, created_at, updated_at)
+       VALUES (?, ?, '${safeName}', ?, '["*"]', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+      [tokenableType, tokenableId, tokenHash],
+    );
+    if (insertResult?.insertId) {
+      return Number(insertResult.insertId);
+    }
+  } catch (error) {
+    if (error?.code !== "ER_DUP_ENTRY" && error?.errno !== 1062) {
+      throw error;
+    }
+  }
+
+  // Fallback for schemas where personal_access_tokens.id lacks AUTO_INCREMENT
+  const [maxRows] = await connection.execute(
+    "SELECT COALESCE(MAX(id), 0) + 1 AS next_id FROM personal_access_tokens FOR UPDATE",
+  );
+  const nextId = Number(maxRows[0]?.next_id || 1);
+  await connection.execute(
+    `INSERT INTO personal_access_tokens
+      (id, tokenable_type, tokenable_id, name, token, abilities, created_at, updated_at)
+     VALUES (?, ?, ?, '${safeName}', ?, '["*"]', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+    [nextId, tokenableType, tokenableId, tokenHash],
+  );
+  return nextId;
+}
+
 function getIdentityCandidates(identity, country_code = "91") {
   const rawIdentity = String(identity || "").trim();
   const cleanIdentity = rawIdentity.replace(/^\+/, "").trim();
@@ -114,16 +146,12 @@ class AuthService {
 
       const plainToken = crypto.randomBytes(40).toString("hex");
       const tokenHash = crypto.createHash("sha256").update(plainToken).digest("hex");
-      const [insertResult] = await connection.execute(
-        `INSERT INTO personal_access_tokens
-          (tokenable_type, tokenable_id, name, token, abilities, created_at, updated_at)
-         VALUES (?, ?, 'UserApp', ?, '["*"]', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
-        [USER_TOKEN_TYPE, user.id, tokenHash],
-      );
-
-      if (!insertResult.insertId) {
-        throw new Error("Failed to create the user access token");
-      }
+      const tokenId = await insertPersonalAccessToken(connection, {
+        tokenableType: USER_TOKEN_TYPE,
+        tokenableId: user.id,
+        name: "UserApp",
+        tokenHash,
+      });
 
       if (login_token) {
         await connection.execute(
@@ -157,7 +185,7 @@ class AuthService {
 
       return {
         id: Number(user.id),
-        token: `${insertResult.insertId}|${plainToken}`,
+        token: `${tokenId}|${plainToken}`,
         login_token,
       };
     } catch (error) {
@@ -246,15 +274,12 @@ class AuthService {
 
       const plainToken = crypto.randomBytes(40).toString("hex");
       const tokenHash = crypto.createHash("sha256").update(plainToken).digest("hex");
-      const [tokenResult] = await connection.execute(
-        `INSERT INTO personal_access_tokens
-          (tokenable_type, tokenable_id, name, token, abilities, created_at, updated_at)
-         VALUES (?, ?, 'UserApp', ?, '["*"]', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
-        [USER_TOKEN_TYPE, insertResult.insertId, tokenHash],
-      );
-      if (!tokenResult.insertId) {
-        throw new Error("Failed to create the user access token");
-      }
+      const tokenId = await insertPersonalAccessToken(connection, {
+        tokenableType: USER_TOKEN_TYPE,
+        tokenableId: insertResult.insertId,
+        name: "UserApp",
+        tokenHash,
+      });
 
       const legacyLoginToken = crypto.randomBytes(24).toString("hex");
       await connection.execute(
@@ -266,7 +291,7 @@ class AuthService {
       transactionStarted = false;
       return {
         userId: Number(insertResult.insertId),
-        token: `${tokenResult.insertId}|${plainToken}`,
+        token: `${tokenId}|${plainToken}`,
         login_token: legacyLoginToken,
       };
     } catch (error) {
@@ -347,12 +372,12 @@ class AuthService {
       const plainToken = crypto.randomBytes(40).toString("hex");
       const tokenHash = crypto.createHash("sha256").update(plainToken).digest("hex");
 
-      const [insertResult] = await connection.execute(
-        `INSERT INTO personal_access_tokens
-          (tokenable_type, tokenable_id, name, token, abilities, created_at, updated_at)
-         VALUES (?, ?, 'AdminApp', ?, '["*"]', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
-        [tokenType, admin.id, tokenHash]
-      );
+      const tokenId = await insertPersonalAccessToken(connection, {
+        tokenableType: tokenType,
+        tokenableId: admin.id,
+        name: "AdminApp",
+        tokenHash,
+      });
 
       const loginToken = admin.login_token || crypto.randomBytes(24).toString("hex");
       if (isAdminTable) {
@@ -373,7 +398,7 @@ class AuthService {
         email: admin.email,
         role: admin.role || "admin",
         is_admin: true,
-        token: `${insertResult.insertId}|${plainToken}`,
+        token: `${tokenId}|${plainToken}`,
         login_token: loginToken,
       };
     } catch (error) {
