@@ -11,6 +11,7 @@ const FORCE_WINNER_EVENT = "andar_bahar:force_winner";
 
 const DEFAULT_PLACE_BETS_SEC = 15;
 const DEFAULT_BETS_STOPPED_SEC = 5;
+const DEFAULT_JOKER_REVEAL_SEC = 3;
 const DEFAULT_RESULT_POPUP_SEC = 3;
 const DEFAULT_NEXT_WAIT_SEC = 2;
 const CARD_DEAL_SEC = 1; // har card deal hone ka time (seconds me)
@@ -161,6 +162,7 @@ function createAndarBaharSocket(io, { autoStart = true, poolProvider = getPool }
     durations: {
       placeBets: DEFAULT_PLACE_BETS_SEC,
       betsStopped: DEFAULT_BETS_STOPPED_SEC,
+      jokerReveal: DEFAULT_JOKER_REVEAL_SEC,
       resultPopup: DEFAULT_RESULT_POPUP_SEC,
       nextWait: DEFAULT_NEXT_WAIT_SEC,
     },
@@ -374,7 +376,7 @@ function createAndarBaharSocket(io, { autoStart = true, poolProvider = getPool }
     } else if (state.phase === "BETS_STOPPED") {
       const forced = await resolveForcedWinnerForRound();
       const dealt = generateRoundCards(forced);
-      state.phase = "ANIMATION";
+      state.phase = "JOKER_REVEAL";
       state.joker = dealt.joker;
       state.winner = dealt.winner;
       state.winnerLabel = dealt.winnerLabel;
@@ -384,7 +386,11 @@ function createAndarBaharSocket(io, { autoStart = true, poolProvider = getPool }
       state.revealedCount = 0;
       state.totalCardsDealt = dealt.totalCardsDealt;
       state.animationDurationSec = dealt.animationDurationSec;
-      state.timeRemainingSec = dealt.animationDurationSec;
+      state.timeRemainingSec = state.durations.jokerReveal;
+    } else if (state.phase === "JOKER_REVEAL") {
+      state.phase = "ANIMATION";
+      state.revealedCount = 0;
+      state.timeRemainingSec = state.animationDurationSec;
     } else if (state.phase === "RESULT_POPUP") {
       state.phase = "NEXT_WAIT";
       state.timeRemainingSec = state.durations.nextWait;
@@ -417,6 +423,7 @@ function createAndarBaharSocket(io, { autoStart = true, poolProvider = getPool }
     const next = { ...state.durations };
     const placeBets = input.placeBets ?? input.place_bets_sec ?? input.place_bets;
     const betsStopped = input.betsStopped ?? input.bets_stopped_sec ?? input.bets_stopped ?? input.bet_closed_sec ?? input.betClosed;
+    const jokerReveal = input.jokerReveal ?? input.joker_reveal_sec ?? input.joker_reveal ?? input.machine_sec ?? input.card_machine_sec;
     const resultPopup = input.resultPopup ?? input.result_popup_sec ?? input.result_popup;
     const nextWait = input.nextWait ?? input.next_wait_sec ?? input.next_wait;
 
@@ -433,6 +440,13 @@ function createAndarBaharSocket(io, { autoStart = true, poolProvider = getPool }
         return { success: false, message: "betsStopped must be an integer between 1 and 120 seconds." };
       }
       next.betsStopped = val;
+    }
+    if (jokerReveal !== undefined) {
+      const val = Number(jokerReveal);
+      if (!Number.isInteger(val) || val < 1 || val > 60) {
+        return { success: false, message: "jokerReveal must be an integer between 1 and 60 seconds." };
+      }
+      next.jokerReveal = val;
     }
     if (resultPopup !== undefined) {
       const val = Number(resultPopup);
@@ -454,6 +468,7 @@ function createAndarBaharSocket(io, { autoStart = true, poolProvider = getPool }
     if (applyNow) {
       if (state.phase === "PLACE_BETS") state.timeRemainingSec = next.placeBets;
       else if (state.phase === "BETS_STOPPED") state.timeRemainingSec = next.betsStopped;
+      else if (state.phase === "JOKER_REVEAL") state.timeRemainingSec = next.jokerReveal;
       else if (state.phase === "RESULT_POPUP") state.timeRemainingSec = next.resultPopup;
       else if (state.phase === "NEXT_WAIT") state.timeRemainingSec = next.nextWait;
     }
