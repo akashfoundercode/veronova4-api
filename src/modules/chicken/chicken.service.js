@@ -515,8 +515,12 @@ class ChickenService {
 
   async cashout(b = {}) {
     const uid = num(b.userid ?? b.user_id ?? b.userId, "userid");
-    const game = num(b.game_id ?? b.gameid ?? b.gameId, "game_id");
-    const mult = num(b.multiplier_id ?? b.multiplier ?? b.mult, "multiplier_id", 0);
+    const game = num(b.game_id ?? b.gameid ?? b.gameId ?? 19, "game_id");
+    const mult = num(
+      b.multiplier_id ?? b.multiplier ?? b.mult ?? b.multiplier_value ?? b.win_multiplier,
+      "multiplier_id",
+      0,
+    );
     if (![1, 19].includes(game)) {
       throw new AppError(400, "INVALID_GAME_ID", "Invalid Chicken Road game_id.");
     }
@@ -558,10 +562,18 @@ class ChickenService {
 
       let [[bet]] = await c.execute(
         `SELECT * FROM chicken_bets
-         WHERE user_id = ? AND game_id IN (?, 1, 19)
+         WHERE user_id = ? AND game_id IN (?, 1, 19) AND status = 0 AND COALESCE(cashout_status, 0) = 0
          ORDER BY id DESC LIMIT 1 FOR UPDATE`,
         [uid, game],
       );
+      if (!bet) {
+        [[bet]] = await c.execute(
+          `SELECT * FROM chicken_bets
+           WHERE user_id = ? AND status = 0 AND COALESCE(cashout_status, 0) = 0
+           ORDER BY id DESC LIMIT 1 FOR UPDATE`,
+          [uid],
+        );
+      }
       if (!bet) {
         [[bet]] = await c.execute(
           `SELECT * FROM chicken_bets
@@ -573,10 +585,6 @@ class ChickenService {
 
       if (!bet) {
         throw new AppError(400, "BET_NOT_FOUND", "Bet not found for this user and game.");
-      }
-
-      if (Number(bet.account_type ?? 0) !== 0) {
-        throw new AppError(400, "DEMO_CASHOUT_UNSUPPORTED", "Cashout is unavailable for demo-account bets.");
       }
 
       if (Number(bet.cashout_status) === 1 || Number(bet.status) === 1) {
