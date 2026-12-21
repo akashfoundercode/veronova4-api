@@ -114,6 +114,19 @@ router.get("/getPaymentLimits", controller.getPaymentLimits);
 router.post("/update-wallet", requireAdmin, controller.deductAmount);
 
 // 8. SkillPay & Other Gateway Aliases
+router.get(["/get_reseller_info", "/get-reseller-info"], async (_req, res) => {
+  res.status(200).json({
+    status: 200,
+    success: true,
+    message: "Reseller info fetched successfully",
+    data: {
+      name: "Wingo4All",
+      site_url: process.env.FRONTEND_URL || "https://wingo4all.site",
+      api_url: process.env.PUBLIC_API_BASE_URL || "https://api.wingo4all.site",
+      status: "Active",
+    },
+  });
+});
 router.get("/extra_first_deposit_bonus", controller.extraFirstDepositBonus);
 router.post("/extra_first_deposit_bonus", controller.extraFirstDepositBonus);
 router.get("/extra-first-deposit-bonus", controller.extraFirstDepositBonus);
